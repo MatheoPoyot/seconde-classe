@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import pg from 'pg';
 import sharp from 'sharp';
-import { article, prixTexte } from '../commun.js';
+import { article, prixTexte, risques } from '../commun.js';
 
 test('prix : « À donner », montant à la française, jamais un faux don', () => {
   assert.equal(prixTexte('vente', 12), '12\u00a0€');
@@ -11,6 +11,13 @@ test('prix : « À donner », montant à la française, jamais un faux don', () 
   assert.equal(prixTexte('vente', 1500), '1\u00a0500\u00a0€', 'mêmes espaces côté serveur et navigateur');
   assert.equal(prixTexte('don', 12), 'À donner');
   for (const m of [0, -5, null, '', 'abc', Infinity]) assert.equal(prixTexte('vente', m), 'Prix à préciser', String(m));
+});
+
+test('messages : avertissement sur les numéros, e-mails, moyens de paiement et liens', () => {
+  assert.deepEqual(risques('Appelez-moi au 06 12 34 56 78'), ['un numéro de téléphone']);
+  assert.deepEqual(risques('+33 6 12 34 56 78 ou noe@exemple.fr'), ['un numéro de téléphone', 'une adresse e-mail']);
+  assert.deepEqual(risques('Payez par PayPal : https://paypal.me/x'), ['un moyen de paiement', 'un lien']);
+  assert.deepEqual(risques('Bonjour, à jeudi 16 h ? Le manuel fait 12 €.'), []);
 });
 
 const url = process.env.TEST_DATABASE_URL;
@@ -64,7 +71,7 @@ if (!url) {
 
   test('migrations : rejouées sans effet', async () => {
     await migrer(db);
-    assert.equal(await compter('migrations.jouees'), 3);
+    assert.equal(await compter('migrations.jouees'), 4);
   });
 
   test('une adresse IPv6 compte pour tout son /64', () => {
@@ -240,7 +247,7 @@ if (!url) {
     r = await visiteur()('/compte/connexion', form({ email: 'noe@exemple.fr', mdp: 'motdepasse2' }));
     assert.equal(r.statut, 429, 'compte bloqué un quart d’heure, même avec le bon mot de passe');
 
-    // supprimer son compte : mot de passe exigé, puis annonces et conversations effacées
+    // supprimer son compte : mot de passe exigé ; ses annonces partent, la conversation reste chez Noé, anonymisée
     r = await ines('/compte/supprimer', form({ mdp: 'mauvais' }));
     assert.equal(r.statut, 400);
     assert.match(r.page, /Mot de passe incorrect/);
@@ -248,7 +255,18 @@ if (!url) {
     r = await ines('/compte/supprimer', form({ mdp: 'motdepasse1' }));
     assert.equal(r.lieu, '/?info=compte-supprime');
     assert.equal(await compter('annonces'), 0);
-    assert.equal(await compter('conversations'), 0);
+    assert.equal(await compter('conversations'), 1);
+    r = await noe(`/messages/${conv}`);
+    assert.match(r.page, /Membre supprimé/);
+    assert.match(r.page, /Oui, jeudi à 16 h \?/, 'Noé garde les messages reçus');
+    assert.match(r.page, /Calculatrice collège \(annonce retirée\)/, 'le titre de l’annonce reste dans la conversation');
+    assert.match(r.page, /Ce membre a supprimé son compte/);
+    assert.equal((await noe(`/messages/${conv}`, form({ texte: 'Allô ?' }))).lieu, `/messages/${conv}?info=ferme#fin`);
+    const u = (await db.query(`SELECT email, mdp, ville FROM utilisateurs WHERE prenom = 'Membre supprimé'`)).rows;
+    assert.deepEqual(u, [{ email: null, mdp: null, ville: null }]);
+    assert.equal((await db.query('SELECT email FROM comptes_clos')).rows[0].email, 'ines@exemple.fr', 'gardé un an à part');
+    assert.equal((await anonyme('/compte/connexion', form({ email: 'ines@exemple.fr', mdp: 'motdepasse1' }))).statut, 401);
+    assert.equal((await inscrire(visiteur(), 'Inès', 'ines@exemple.fr', 'motdepasse1')).statut, 303, 'l’adresse est libre à nouveau');
   });
 
   test('établissements et bouche-à-oreille', async () => {
@@ -322,5 +340,40 @@ if (!url) {
     await zoe('/etablissements/0440022K/quitter', form({}));
     assert.equal((await db.query('SELECT uai FROM annonces WHERE id = $1', [annonce])).rows[0].uai, null);
     assert.match((await ali('/?etab=mes')).page, /Mes établissements : 0 annonce</);
+  });
+
+  test('messagerie sûre et modération', async () => {
+    const eva = visiteur(), max = visiteur(), anonyme = visiteur();
+    await inscrire(eva, 'Éva', 'eva@exemple.fr', 'motdepasse8');
+    await inscrire(max, 'Max', 'max@exemple.fr', 'motdepasse9');
+    const deposer = (qui, titre) => qui('/donner', form({ mode: 'don', titre, categorie: 'arts', niveau: 'Primaire', etat: 'Bon état',
+      description: 'Complet.', ville: 'Nantes', remise: 'Devant la médiathèque' }));
+    await deposer(eva, 'Boîte de peinture');
+    await deposer(eva, 'Flûte à bec');
+    const ids = Object.fromEntries((await db.query(`SELECT titre, id FROM annonces WHERE titre IN ('Boîte de peinture', 'Flûte à bec')`)).rows.map((a) => [a.titre, a.id]));
+    const peinture = ids['Boîte de peinture'], flute = ids['Flûte à bec'];
+    let r = await max(`/annonces/${peinture}/contacter`, form({ texte: 'Bonjour ! Mon numéro : 06 12 34 56 78' }));
+    const conv = r.lieu.match(/\d+/)[0];
+    assert.match((await eva(`/messages/${conv}`)).page, /Ce message contient un numéro de téléphone/);
+
+    // bloquer : plus de messages dans un sens comme dans l'autre, ni de nouveau contact
+    assert.equal((await eva(`/messages/${conv}/bloquer`, form({}))).lieu, `/messages/${conv}?info=bloque`);
+    assert.equal((await max(`/messages/${conv}`, form({ texte: 'Allô ?' }))).lieu, `/messages/${conv}?info=ferme#fin`);
+    assert.equal((await eva(`/messages/${conv}`, form({ texte: 'Non.' }))).lieu, `/messages/${conv}?info=ferme#fin`);
+    assert.equal((await max(`/annonces/${flute}/contacter`, form({ texte: 'Et la flûte ?' }))).lieu, `/annonces/${flute}?info=injoignable`);
+    assert.match((await max(`/messages/${conv}`)).page, /Vous ne pouvez plus écrire dans cette conversation/);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM messages WHERE conversation_id = $1', [conv])).rows[0].n, 1);
+    await eva(`/messages/${conv}/debloquer`, form({}));
+    assert.equal((await max(`/messages/${conv}`, form({ texte: 'Toujours libre ?' }))).lieu, `/messages/${conv}#fin`);
+
+    // signaler un membre : les derniers messages sont copiés pour la modération, une seule fois par conversation
+    r = await eva(`/messages/${conv}/signaler`, form({ motif: 'harcelement', texte: 'Insistant.' }));
+    assert.equal(r.lieu, `/messages/${conv}?info=signalement-membre`);
+    await eva(`/messages/${conv}/signaler`, form({ motif: 'autre' }));
+    const sig = (await db.query(`SELECT type, motif, texte, extrait FROM signalements WHERE conversation_id = $1`, [conv])).rows;
+    assert.equal(sig.length, 1);
+    assert.equal(sig[0].motif, 'harcelement');
+    assert.match(sig[0].extrait, /Max \(.*\) : Toujours libre \?/);
+    assert.equal((await anonyme(`/messages/${conv}/signaler`, form({ motif: 'autre' }))).lieu, '/compte?suite=%2F');
   });
 }

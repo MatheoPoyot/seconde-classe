@@ -20,6 +20,7 @@ type Detail = Carte & {
   vendeur_note: string | null;
   vendeur_avis: number;
   conv_id: number | null;
+  cachee: boolean; // masquée par la modération (seuls le vendeur et les modérateurs la voient)
   // seulement pour les membres connectés
   remise?: string;
   uai?: string | null;
@@ -77,6 +78,7 @@ export function Annonce({ a, similaires, info, moi }: { a: Detail; similaires: C
         </div>
 
         <section aria-labelledby="titre-annonce" className="flex flex-col gap-4 self-start rounded-2xl border bg-card p-5">
+          {a.cachee && <Info info={['Cette annonce est masquée par la modération : les autres membres ne la voient plus.', 'erreur']} />}
           <div className="flex flex-wrap gap-2">
             <Badge variant="outline">{a.niveau}</Badge>
             <Badge variant="outline">{a.etat}</Badge>
@@ -98,7 +100,7 @@ export function Annonce({ a, similaires, info, moi }: { a: Detail; similaires: C
           <div className="flex flex-col gap-3 pt-1">
             {a.mien ? (
               <Button asChild size="lg" className="w-full"><a href={`/donner?modifier=${a.id}`}><Pencil aria-hidden="true" />Modifier l’annonce</a></Button>
-            ) : !terminee && (
+            ) : !terminee && !a.cachee && (
               <>
                 {contact}
                 <form method="post" action={`/annonces/${a.id}/favori`}>
