@@ -1,4 +1,5 @@
 import { argon2, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { parse } from 'node:querystring';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +8,7 @@ import express from 'express';
 import pg from 'pg';
 import sharp from 'sharp';
 import * as v from './vues.js';
-import { CATEGORIES, ETATS, MOTIFS, NIVEAUX, PAR_PAGE } from './vues.js';
+import { article, CATEGORIES, decrire, ETATS, MOTIFS, NIVEAUX, PAR_PAGE, prixTexte, urlPhoto, versRecherche } from './commun.js';
 
 if (!process.env.DATABASE_URL) throw new Error('Définissez DATABASE_URL, par exemple postgres://seconde:motdepasse@localhost/seconde_classe');
 const PROD = process.env.NODE_ENV === 'production';
@@ -239,6 +240,18 @@ async function verifierMdp(mdp, stocke) {
 // Calcul fait quand le compte n'existe pas : la réponse prend le même temps, on ne devine pas qui est inscrit.
 const FACTICE = await hacherMdp('factice');
 
+// ——— Front React (construit par `npm run build`) ———
+
+const dist = new URL('dist/', import.meta.url);
+let rendrePage, RESSOURCES;
+try {
+  ({ rendrePage } = await import(new URL('serveur/entree-serveur.js', dist)));
+  const entree = JSON.parse(readFileSync(new URL('client/.vite/manifest.json', dist), 'utf8'))['front/entree-client.tsx'];
+  RESSOURCES = { js: '/' + entree.file, css: (entree.css ?? []).map((f) => '/' + f) };
+} catch (cause) {
+  throw new Error('Le front n’est pas construit : lancez npm run build.', { cause });
+}
+
 const NOM_COOKIE = PROD ? '__Host-session' : 'session';
 const optionsCookie = (req) => ({ httpOnly: true, sameSite: 'lax', secure: PROD || req.secure, path: '/' });
 const jetonDe = (req) => req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(NOM_COOKIE + '='))?.slice(NOM_COOKIE.length + 1);
@@ -257,8 +270,10 @@ app.set('trust proxy', 'loopback');
 app.disable('x-powered-by');
 
 app.use((req, res, next) => {
+  // le nonce n'autorise que la feuille de style que Radix ajoute pour bloquer le défilement derrière une fenêtre
+  res.locals.nonce = randomBytes(16).toString('base64');
   res.set({
-    'Content-Security-Policy': "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+    'Content-Security-Policy': `default-src 'self'; style-src 'self' 'nonce-${res.locals.nonce}'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'`,
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'same-origin',
@@ -268,6 +283,8 @@ app.use((req, res, next) => {
   next();
 });
 app.use('/static', express.static(fileURLToPath(new URL('public', import.meta.url)), { maxAge: '1d' }));
+// fichiers du front : leur nom change à chaque build, ils peuvent rester un an en cache
+app.use('/assets', express.static(fileURLToPath(new URL('client/assets', dist)), { immutable: true, maxAge: '1y', index: false }));
 
 // Pour la surveillance du serveur : répond « ok » si la base répond.
 app.get('/sante', async (req, res) => {
@@ -309,7 +326,7 @@ app.use(async (req, res, next) => {
   if (autreSite(req)) return res.status(403).send('Requête refusée.');
   const max = req.path === '/donner' && req.moi ? 10e6 : 64e3;
   if (!(Number(req.headers['content-length']) <= max)) {
-    return rendre(req, res, { titre: 'Envoi trop volumineux', statut: 413, contenu: v.erreur('Envoi trop volumineux', 'Ce que vous avez envoyé est trop lourd. Pour une photo, choisissez une image plus légère.') });
+    return rendre(req, res, { ...erreur('Envoi trop volumineux', 'Ce que vous avez envoyé est trop lourd. Pour une photo, choisissez une image plus légère.'), statut: 413 });
   }
   try {
     req.form = await new Response(Readable.toWeb(req), { headers: { 'content-type': req.headers['content-type'] ?? '' } }).formData();
@@ -325,7 +342,14 @@ app.param('uai', (req, res, next, uai) => (UAI.test(uai) ? next() : next('route'
 // Adresse complète du site, pour les liens partagés et les aperçus (Nginx transmet Host et le protocole).
 const origine = (req) => `${req.protocol}://${req.get('host')}`;
 
-function rendre(req, res, { titre, courant, contenu, statut = 200, partage = {} }) {
+// Ce que le navigateur reçoit de `moi` : ni son identifiant, ni ses coordonnées.
+const pourMoi = (moi) => moi && {
+  prenom: moi.prenom, ville: moi.ville, situe: moi.lat != null,
+  non_lus: moi.non_lus, nb_favoris: moi.nb_favoris, nb_etablissements: moi.nb_etablissements,
+};
+
+// `props` part aussi en JSON dans la page, lisible par tous : chaque route n'y met que ce que la page montre.
+function rendre(req, res, { titre, courant, vue, props = {}, contenu, statut = 200, partage = {} }) {
   const apercu = {
     titre: titre ?? 'Seconde Classe',
     description: 'Les familles donnent ou revendent leurs fournitures scolaires près de chez vous. Vos fournitures méritent une seconde rentrée.',
@@ -333,10 +357,15 @@ function rendre(req, res, { titre, courant, contenu, statut = 200, partage = {} 
     ...partage,
   };
   apercu.image = origine(req) + apercu.image;
-  res.status(statut).type('html').send(String(v.page({ titre, moi: req.moi, courant, contenu, apercu })));
+  // shortcut: pages pas encore passées à React, le temps de la refonte
+  if (contenu) return res.status(statut).type('html').send(String(v.page({ titre, moi: req.moi, courant, contenu, apercu })));
+  res.status(statut).type('html').send(rendrePage({
+    vue, props, titre, apercu, moi: pourMoi(req.moi), courant, maintenant: Date.now(), nonce: res.locals.nonce, ressources: RESSOURCES,
+  }));
 }
+const erreur = (titre, texte) => ({ titre, vue: 'erreur', props: { titre, texte } });
 const pasTrouve = (req, res) =>
-  rendre(req, res, { titre: 'Page introuvable', statut: 404, contenu: v.erreur('Page introuvable', 'Cette page n’existe pas, ou l’annonce a été retirée.') });
+  rendre(req, res, { ...erreur('Page introuvable', 'Cette page n’existe pas, ou l’annonce a été retirée.'), statut: 404 });
 
 function connecte(req, res, next) {
   if (req.moi) return next();
@@ -378,8 +407,8 @@ app.get('/annonces/:id', async (req, res) => {
     titre: a.titre, courant: 'chercher', contenu: v.annonce({ a, moi, similaires, info: info(req) }),
     // l'aperçu d'un lien partagé ne montre ni l'école ni le lieu de remise
     partage: {
-      description: `${v.prixTexte(a.mode, a.prix)} · ${a.ville}. ${a.description.slice(0, 150)}`,
-      ...(a.photo_v && { image: v.urlPhoto(a, 'mini') }),
+      description: `${prixTexte(a.mode, a.prix)} · ${a.ville}. ${a.description.slice(0, 150)}`,
+      ...(a.photo_v && { image: urlPhoto(a, 'mini') }),
     },
   });
 });
@@ -449,10 +478,10 @@ app.post('/annonces/:id/supprimer', connecte, async (req, res) => {
 
 app.post('/alertes', connecte, async (req, res) => {
   const p = lireRecherche(parse(String(req.form.get('recherche') ?? '')));
-  const recherche = v.versRecherche({ ...p, page: 1, tri: 'recent', favoris: false });
+  const recherche = versRecherche({ ...p, page: 1, tri: 'recent', favoris: false });
   const nomEtab = p.etab && p.etab !== 'mes' ? (await un('SELECT nom FROM etablissements WHERE uai = $1', [p.etab]))?.nom : null;
   await db.query(`INSERT INTO alertes (utilisateur_id, recherche, texte)
-    SELECT $1, $2, $3 WHERE (SELECT count(*) FROM alertes WHERE utilisateur_id = $1) < 20`, [req.moi.id, recherche, v.decrire(p, nomEtab)]);
+    SELECT $1, $2, $3 WHERE (SELECT count(*) FROM alertes WHERE utilisateur_id = $1) < 20`, [req.moi.id, recherche, decrire(p, nomEtab)]);
   res.redirect(303, `/?${recherche ? recherche + '&' : ''}info=alerte`);
 });
 
@@ -670,8 +699,8 @@ app.get('/etablissements/:uai', async (req, res) => {
   rendre(req, res, {
     titre: e.nom, contenu: v.etablissement({ e, moi, annonces, adresse: origine(req), info: info(req) }),
     partage: {
-      titre: `Les familles ${v.article(e.nom)}${e.nom} sur Seconde Classe`,
-      description: `${e.familles} famille${e.familles > 1 ? 's' : ''} ${v.article(e.nom)}${e.nom} (${e.commune}) donnent et revendent leurs fournitures scolaires. Rejoignez-les.`,
+      titre: `Les familles ${article(e.nom)}${e.nom} sur Seconde Classe`,
+      description: `${e.familles} famille${e.familles > 1 ? 's' : ''} ${article(e.nom)}${e.nom} (${e.commune}) donnent et revendent leurs fournitures scolaires. Rejoignez-les.`,
     },
   });
 });
@@ -793,7 +822,7 @@ app.use(pasTrouve);
 app.use((err, req, res, next) => {
   console.error(err);
   if (res.headersSent) return next(err);
-  rendre(req, res, { titre: 'Erreur', statut: 500, contenu: v.erreur('Une erreur est survenue', 'Réessayez dans un instant.') });
+  rendre(req, res, { ...erreur('Une erreur est survenue', 'Réessayez dans un instant.'), statut: 500 });
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

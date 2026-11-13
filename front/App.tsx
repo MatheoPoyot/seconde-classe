@@ -1,0 +1,23 @@
+import type { ComponentType } from 'react';
+import { Cadre, type Courant } from './composants/Cadre';
+import { Horloge } from './horloge';
+import type { Moi } from './types';
+import { Erreur } from './vues/Erreur';
+
+// Chaque vue reçoit ses props (choisies par server.js) et `moi`.
+const VUES: Record<string, ComponentType<any>> = {
+  erreur: Erreur,
+};
+
+export type Donnees = { vue: string; props: Record<string, unknown>; moi: Moi | null; courant: Courant; maintenant: number; nonce: string };
+
+export function App({ vue, props, moi, courant, maintenant }: Donnees) {
+  const Vue = VUES[vue];
+  return (
+    <Horloge.Provider value={maintenant}>
+      <Cadre moi={moi} courant={courant}>
+        <Vue {...props} moi={moi} />
+      </Cadre>
+    </Horloge.Provider>
+  );
+}

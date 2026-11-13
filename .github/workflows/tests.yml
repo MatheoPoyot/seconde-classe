@@ -27,7 +27,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: npm run types
+      - run: npm test # construit le front d'abord (pretest)
         env:
           TEST_DATABASE_URL: postgres://postgres:essai@localhost:5432/seconde_classe_test
       - run: npm audit --audit-level=high
