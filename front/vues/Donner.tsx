@@ -17,7 +17,7 @@ import { Champ, Selecteur } from '../composants/Champ';
 import { IconeCategorie } from '../composants/IconeCategorie';
 import { Info } from '../composants/Info';
 import { Prix } from '../composants/Prix';
-import { Horloge } from '../horloge';
+import { Horloge, useQuand } from '../horloge';
 import type { Carte, EtablissementCourt, Erreurs, Info as InfoT } from '../types';
 
 function Onglets({ actuel, nbMes, edition }: { actuel: 'deposer' | 'mes'; nbMes: number; edition?: boolean }) {
@@ -155,7 +155,8 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
               <Selecteur label="Niveau" name="niveau" defaultValue={f.niveau} erreur={erreurs.niveau} options={[['', 'Choisir'], ...NIVEAUX.map((n) => [n, n] as const)]} />
               <Selecteur label="État" name="etat" defaultValue={f.etat} erreur={erreurs.etat} options={[['', 'Choisir'], ...ETATS.map((e) => [e, e] as const)]} />
             </div>
-            <Champ label="Description" name="description" multiligne rows={5} maxLength={2000} aide="État, quantité, ce qui est inclus." defaultValue={f.description} erreur={erreurs.description} />
+            <Champ label="Description" name="description" multiligne rows={5} maxLength={2000} defaultValue={f.description} erreur={erreurs.description}
+              aide={<>État, quantité, ce qui est inclus. Pas de coordonnées, et rien de ce que les <a href="/conditions#objets-interdits" className="font-bold text-bleu underline-offset-4 hover:underline">conditions d’utilisation</a> interdisent.</>} />
           </Etape>
 
           <Etape n={3} titre="La photo">
@@ -217,7 +218,11 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
   );
 }
 
-type MonAnnonce = { id: number; titre: string; mode: 'don' | 'vente'; prix: string | null; statut: string; categorie: string; photo_v: string | null };
+type MonAnnonce = {
+  id: number; titre: string; mode: 'don' | 'vente'; prix: string | null; statut: string; categorie: string; photo_v: string | null;
+  // masquée par la modération : le motif et l'explication de la décision
+  masquee_le: string | null; masquee_motif: string | null; masquee_explication: string | null;
+};
 
 function Supprimer({ id, titre }: { id: number; titre: string }) {
   const monte = useMonte();
@@ -245,7 +250,8 @@ function Supprimer({ id, titre }: { id: number; titre: string }) {
   );
 }
 
-export function MesAnnonces({ annonces, supprimer, info }: { annonces: MonAnnonce[]; supprimer: number; info?: InfoT }) {
+export function MesAnnonces({ annonces, supprimer, info, contact }: { annonces: MonAnnonce[]; supprimer: number; info?: InfoT; contact: string | null }) {
+  const quand = useQuand();
   const statut = (id: number, valeur: string, texte: string) => (
     <form method="post" action={`/annonces/${id}/statut`}>
       <input type="hidden" name="statut" value={valeur} />
@@ -273,7 +279,7 @@ export function MesAnnonces({ annonces, supprimer, info }: { annonces: MonAnnonc
             const terminee = a.statut === 'terminee';
             const reservee = a.statut === 'reservee';
             return (
-              <li key={a.id} className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:flex-row sm:items-center">
+              <li key={a.id} className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:flex-row sm:flex-wrap sm:items-center">
                 <div className="flex min-w-0 flex-1 items-center gap-4">
                   <div className="size-16 shrink-0 overflow-hidden rounded-xl border bg-muted">
                     {a.photo_v ? <img src={urlPhoto(a, 'mini')} alt="" width={64} height={64} className="size-full object-cover" />
@@ -283,7 +289,8 @@ export function MesAnnonces({ annonces, supprimer, info }: { annonces: MonAnnonc
                     <a href={`/annonces/${a.id}`} className="truncate font-bold underline-offset-4 hover:underline">{a.titre}</a>
                     <div className="flex flex-wrap items-center gap-2">
                       <Prix mode={a.mode} prix={a.prix} className="text-base" />
-                      <Badge variant={terminee ? 'outline' : reservee ? 'secondary' : 'default'}>{terminee ? (don ? 'Donné' : 'Vendu') : reservee ? 'Réservé' : 'En ligne'}</Badge>
+                      {a.masquee_le ? <Badge variant="destructive">Retirée par la modération</Badge>
+                        : <Badge variant={terminee ? 'outline' : reservee ? 'secondary' : 'default'}>{terminee ? (don ? 'Donné' : 'Vendu') : reservee ? 'Réservé' : 'En ligne'}</Badge>}
                     </div>
                   </div>
                 </div>
@@ -295,12 +302,23 @@ export function MesAnnonces({ annonces, supprimer, info }: { annonces: MonAnnonc
                       <a href="/donner/mes" className={buttonVariants({ variant: 'outline', size: 'sm' })}>Annuler</a>
                     </div>
                   </div>
+                ) : a.masquee_le ? (
+                  <Supprimer id={a.id} titre={a.titre} />
                 ) : (
                   <div className="flex flex-wrap gap-2">
                     <a href={`/donner?modifier=${a.id}`} className={buttonVariants({ variant: 'outline', size: 'sm' })}><Pencil aria-hidden="true" />Modifier</a>
                     {!terminee && statut(a.id, reservee ? 'active' : 'reservee', reservee ? 'Retirer la réservation' : 'Réserver')}
                     {statut(a.id, terminee ? 'active' : 'terminee', terminee ? 'Remettre en ligne' : don ? 'Marquer comme donné' : 'Marquer comme vendu')}
                     <Supprimer id={a.id} titre={a.titre} />
+                  </div>
+                )}
+                {a.masquee_le && (
+                  <div className="flex w-full flex-col gap-1 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-sm">
+                    <p className="font-bold text-destructive">{`Retirée ${quand(a.masquee_le)}. Motif : ${a.masquee_motif ?? 'non précisé'}.`}</p>
+                    {a.masquee_explication && <p className="whitespace-pre-line">{a.masquee_explication}</p>}
+                    <p className="text-muted-foreground">
+                      {`Les autres membres ne la voient plus. ${contact ? `Pour contester cette décision, écrivez à ${contact}.` : 'Pour contester cette décision, contactez l’équipe du site.'}`}
+                    </p>
                   </div>
                 )}
               </li>

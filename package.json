@@ -12,6 +12,7 @@
     "dev": "npm run build && (vite build --watch & vite build --ssr --watch & node --watch server.js)",
     "types": "tsc --noEmit",
     "migrer": "node migrer.js",
+    "moderateur": "node moderateur.js",
     "pretest": "npm run build",
     "test": "node --test"
   },

@@ -33,7 +33,7 @@ ${ressources.css.map((href) => `<link rel="stylesheet" href="${href}">`).join('\
 </head>
 <body>
 <div id="racine">${corps}</div>
-<script type="application/json" id="donnees">${json}</script>
+<script type="application/json" id="hydratation">${json}</script>
 </body>
 </html>`;
 }

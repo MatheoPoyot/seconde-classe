@@ -1,5 +1,5 @@
-import { ArrowLeft, MessageCircle, Search, Send, ShieldCheck, Star } from 'lucide-react';
-import { urlPhoto } from '../../commun.js';
+import { ArrowLeft, Ban, Flag, MessageCircle, Search, Send, ShieldCheck, Star, TriangleAlert } from 'lucide-react';
+import { risques, urlPhoto } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
@@ -12,7 +12,10 @@ import { Repli } from '../composants/Repli';
 import { useQuand } from '../horloge';
 import type { Info as InfoT } from '../types';
 
-type Conversation = { id: number; annonce_id: number | null; titre: string | null; mode: string; prix: string | null; avec: string; non_lu: boolean; photo_v: string | null };
+type Conversation = {
+  id: number; annonce_id: number | null; titre: string | null; mode: string; prix: string | null; avec: string; non_lu: boolean; photo_v: string | null;
+  avec_supprime: boolean; je_bloque: boolean; fermee: boolean; signale: boolean;
+};
 type Message = { de_moi: boolean; texte: string; cree_le: string };
 
 function Vignette({ c, className }: { c: Conversation; className?: string }) {
@@ -23,9 +26,9 @@ function Vignette({ c, className }: { c: Conversation; className?: string }) {
   );
 }
 
-export function Messages({ conversations, conv, msgs, info, erreurMessage, peutNoter, monAvis, ouverte }: {
+export function Messages({ conversations, conv, msgs, info, erreurMessage, peutNoter, monAvis, ouverte, motifs }: {
   conversations: Conversation[]; conv: Conversation | null; msgs: Message[]; info?: InfoT; erreurMessage?: string;
-  peutNoter: boolean; monAvis: { note: number; texte: string } | null; ouverte: boolean;
+  peutNoter: boolean; monAvis: { note: number; texte: string } | null; ouverte: boolean; motifs: [string, string][];
 }) {
   const quand = useQuand();
   if (!conv) {
@@ -70,11 +73,11 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
             <Vignette c={conv} className="hidden sm:grid" />
             <div className="min-w-0 flex-1">
               <h2 className="text-lg font-bold">{conv.avec}</h2>
-              {conv.titre != null
+              {conv.annonce_id != null
                 ? <a href={`/annonces/${conv.annonce_id}`} className="block truncate text-bleu underline-offset-4 hover:underline">{conv.titre}</a>
-                : <p className="text-sm text-muted-foreground">Annonce supprimée</p>}
+                : <p className="truncate text-sm text-muted-foreground">{conv.titre ? `${conv.titre} (annonce retirée)` : 'Annonce supprimée'}</p>}
             </div>
-            {conv.titre != null && <Prix mode={conv.mode} prix={conv.prix} className="shrink-0" />}
+            {conv.annonce_id != null && <Prix mode={conv.mode} prix={conv.prix} className="shrink-0" />}
           </header>
 
           <div className="flex flex-col gap-4 p-3 sm:p-5">
@@ -82,6 +85,35 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
               <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               Retrouvez-vous dans un lieu public, ne donnez ni votre adresse ni votre numéro, et ne payez jamais à l’avance.
             </p>
+            {!conv.avec_supprime && (
+              <div className="flex flex-col gap-2 sm:flex-row">
+                {conv.signale ? (
+                  <p className="flex min-h-11 items-center gap-2 text-sm text-muted-foreground"><Flag className="size-4" aria-hidden="true" />Vous avez signalé cette conversation.</p>
+                ) : (
+                  <Repli variante="ghost" className="sm:w-auto" titre={`Signaler ${conv.avec}`} description="Les derniers messages de la conversation sont transmis à la modération."
+                    declencheur={<><Flag aria-hidden="true" />{`Signaler ${conv.avec}`}</>}>
+                    <form method="post" action={`/messages/${conv.id}/signaler`} className="flex flex-col gap-4">
+                      <Selecteur label="Motif" name="motif" id="c-motif-membre" options={motifs} />
+                      <Champ label="Précisions (facultatif)" name="texte" id="c-texte-signalement" multiligne rows={3} maxLength={1000} />
+                      <Button type="submit" variant="destructive">Envoyer le signalement</Button>
+                    </form>
+                  </Repli>
+                )}
+                {conv.je_bloque ? (
+                  <form method="post" action={`/messages/${conv.id}/debloquer`}>
+                    <Button type="submit" variant="ghost" className="w-full sm:w-auto"><Ban aria-hidden="true" />{`Débloquer ${conv.avec}`}</Button>
+                  </form>
+                ) : (
+                  <Repli variante="ghost" className="sm:w-auto" titre={`Bloquer ${conv.avec} ?`}
+                    description={`${conv.avec} ne pourra plus vous écrire ni vous contacter pour vos annonces. Vous pourrez débloquer ce membre ici.`}
+                    declencheur={<><Ban aria-hidden="true" />{`Bloquer ${conv.avec}`}</>}>
+                    <form method="post" action={`/messages/${conv.id}/bloquer`}>
+                      <Button type="submit" variant="destructive" className="w-full">{`Bloquer ${conv.avec}`}</Button>
+                    </form>
+                  </Repli>
+                )}
+              </div>
+            )}
             {peutNoter && (
               <Repli variante="outline" titre={`Votre avis sur ${conv.avec}`} description="Il apparaîtra sur ses annonces."
                 declencheur={<><Star aria-hidden="true" />{monAvis ? 'Modifier mon avis' : 'Laisser un avis'}</>}>
@@ -99,15 +131,29 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
                     {m.texte}
                   </p>
                   <p className="px-1 text-xs text-muted-foreground">{quand(m.cree_le, true)}</p>
+                  {risques(m.texte).length > 0 && (
+                    <p className="flex items-start gap-1.5 rounded-lg bg-surligneur/30 px-2 py-1 text-xs">
+                      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                      {`Ce message contient ${risques(m.texte).join(' et ')}. Restez sur la messagerie, retrouvez-vous dans un lieu public et ne payez jamais à l’avance.`}
+                    </p>
+                  )}
                 </li>
               ))}
             </ol>
           </div>
 
-          <form id="fin" method="post" action={`/messages/${conv.id}`} className="mt-auto flex flex-col gap-3 border-t bg-background/60 p-3 sm:p-4">
-            <Champ label="Votre message" name="texte" id="c-message" multiligne rows={2} maxLength={2000} erreur={erreurMessage} className="[&_textarea]:min-h-20" />
-            <Button type="submit" className="self-end"><Send aria-hidden="true" />Envoyer</Button>
-          </form>
+          {conv.je_bloque || conv.fermee ? (
+            <p id="fin" className="mt-auto border-t bg-muted/60 p-4 text-center text-muted-foreground">
+              {conv.je_bloque ? `Vous avez bloqué ${conv.avec} : vous ne pouvez plus vous écrire.`
+                : conv.avec_supprime ? 'Ce membre a supprimé son compte.'
+                : 'Vous ne pouvez plus écrire dans cette conversation.'}
+            </p>
+          ) : (
+            <form id="fin" method="post" action={`/messages/${conv.id}`} className="mt-auto flex flex-col gap-3 border-t bg-background/60 p-3 sm:p-4">
+              <Champ label="Votre message" name="texte" id="c-message" multiligne rows={2} maxLength={2000} erreur={erreurMessage} className="[&_textarea]:min-h-20" />
+              <Button type="submit" className="self-end"><Send aria-hidden="true" />Envoyer</Button>
+            </form>
+          )}
         </section>
       </div>
     </Page>

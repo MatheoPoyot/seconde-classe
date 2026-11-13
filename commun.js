@@ -12,7 +12,24 @@ export const CATEGORIES = [
 export const NIVEAUX = ['Primaire', 'Collège', '6e', '5e', '4e', '3e', 'Lycée', 'Seconde', 'Première', 'Terminale'];
 export const ETATS = ['Neuf', 'Très bon état', 'Bon état', 'État correct'];
 export const MOTIFS = [['interdit', 'Objet interdit ou dangereux'], ['arnaque', 'Arnaque'], ['contenu', 'Contenu inapproprié'], ['autre', 'Autre']];
+export const MOTIFS_MEMBRE = [['arnaque', 'Tentative d’arnaque'], ['harcelement', 'Harcèlement, insultes ou menaces'], ['contenu', 'Contenu inapproprié'], ['autre', 'Autre']];
+// Le motif d'une décision de modération, montré à la personne concernée.
+export const MOTIFS_DECISION = [
+  ['interdit', 'Objet interdit ou dangereux'], ['arnaque', 'Arnaque ou tentative d’arnaque'], ['contenu', 'Contenu inapproprié'],
+  ['harcelement', 'Harcèlement, insultes ou menaces'], ['conditions', 'Autre manquement aux conditions d’utilisation'],
+];
+const LIBELLES = new Map([...MOTIFS, ...MOTIFS_MEMBRE, ...MOTIFS_DECISION]);
+export const libelleMotif = (id) => LIBELLES.get(id) ?? id;
 export const PAR_PAGE = 48;
+
+// Ce qu'un message contient de risqué : la messagerie affiche alors un avertissement.
+const RISQUES = [
+  [/(?:\+33|0033|\b0)\s*[1-9](?:[\s.-]?\d{2}){4}\b/, 'un numéro de téléphone'],
+  [/[^\s@]+@[^\s@]+\.[a-z]{2,}/i, 'une adresse e-mail'],
+  [/\b(?:paypal|lydia|wero|paylib|revolut|iban|virement|western\s*union|mandat\s*cash|transcash|neosurf|pcs)\b/i, 'un moyen de paiement'],
+  [/\bhttps?:\/\/|\bwww\./i, 'un lien'],
+];
+export const risques = (texte) => RISQUES.filter(([re]) => re.test(texte)).map(([, nom]) => nom);
 
 // « À donner », « 12 € », « 12,50 € » ou « Prix à préciser » : une vente au montant invalide ne passe jamais pour un don.
 export const prixTexte = (mode, montant) => {

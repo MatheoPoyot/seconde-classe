@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, Eye, EyeOff, LogOut, Plus, School, Search, Star, Trash2, UserRound, X } from 'lucide-react';
+import { Bell, Download, Eye, EyeOff, LogOut, Plus, School, Search, ShieldCheck, Star, Trash2, UserRound, X } from 'lucide-react';
 import { pluriel } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -66,6 +66,12 @@ export function Connexion({ inscription, v = {}, erreurs = {}, suite }: {
           </div>
         )}
         <Button type="submit" size="lg">{inscription ? 'Créer mon compte' : 'Se connecter'}</Button>
+        {inscription && (
+          <p className="text-sm text-muted-foreground">
+            En créant un compte, vous acceptez les <a href="/conditions" className="font-bold text-bleu underline-offset-4 hover:underline">conditions d’utilisation</a> et
+            la <a href="/confidentialite" className="font-bold text-bleu underline-offset-4 hover:underline">politique de confidentialité</a>.
+          </p>
+        )}
       </form>
     </Page>
   );
@@ -95,11 +101,16 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
   v: { prenom: string; ville: string }; erreurs: Erreurs; alertes: Alerte[]; avis: Avis[]; info?: InfoT; etablissements: EtablissementCourt[];
   recherche?: { nom: string; ville: string }; trouves?: EtablissementCourt[] | null; moi: Moi;
 }) {
-  const rubriques = [['profil', 'Profil'], ['etablissements', 'Mes établissements'], ['alertes', 'Mes alertes'], ['avis', 'Avis reçus'], ['suppression', 'Supprimer mon compte']];
+  const rubriques = [['profil', 'Profil'], ['etablissements', 'Mes établissements'], ['alertes', 'Mes alertes'], ['avis', 'Avis reçus'], ['donnees', 'Mes données'], ['suppression', 'Supprimer mon compte']];
   return (
     <Page>
       <TitrePage intro={`Bonjour ${moi.prenom} !`}>Mon compte</TitrePage>
       <Info info={info} />
+      {moi.moderateur && (
+        <a href="/moderation" className="flex min-h-14 items-center gap-3 rounded-2xl border border-primary/30 bg-primary/5 px-4 font-bold text-primary">
+          <ShieldCheck className="size-5" aria-hidden="true" />{`Espace de modération${moi.a_moderer ? ` : ${moi.a_moderer} signalement${moi.a_moderer > 1 ? 's' : ''} à traiter` : ''}`}
+        </a>
+      )}
       <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
         <nav aria-label="Rubriques du compte" className="hidden lg:block">
           <ul className="sticky top-20 flex flex-col gap-1">
@@ -199,8 +210,16 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
             )}
           </Section>
 
+          <Section id="donnees" titre="Mes données" Icone={Download}
+            intro="Tout ce que le site garde sur vous : compte, annonces, messages, avis, et le journal des adresses de connexion de vos publications.">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <Button asChild variant="outline"><a href="/compte/export" download><Download aria-hidden="true" />Télécharger mes données</a></Button>
+              <a href="/confidentialite" className={lienTexte}>Politique de confidentialité</a>
+            </div>
+          </Section>
+
           <Section id="suppression" titre="Supprimer mon compte" Icone={Trash2} className="border-destructive/30"
-            intro="Vos annonces, messages et avis seront effacés. Vous ne pourrez pas les récupérer.">
+            intro="Vos annonces seront effacées. Vos messages resteront chez les personnes avec qui vous échangiez, signés « Membre supprimé ». Vous ne pourrez rien récupérer.">
             <Repli variante="destructive" titre="Supprimer mon compte ?" description="Pour confirmer, indiquez votre mot de passe." ouvert={Boolean(erreurs.mdpSuppression)}
               className="sm:w-fit" declencheur={<><Trash2 aria-hidden="true" />Supprimer mon compte</>}>
               <form method="post" action="/compte/supprimer" className="flex flex-col gap-4">

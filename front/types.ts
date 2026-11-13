@@ -7,6 +7,8 @@ export type Moi = {
   non_lus: number;
   nb_favoris: number;
   nb_etablissements: number;
+  moderateur?: boolean;
+  a_moderer?: number; // signalements en attente, pour les modérateurs
 };
 
 export type Info = [texte: string, ton?: 'erreur'];

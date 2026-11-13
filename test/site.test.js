@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import pg from 'pg';
 import sharp from 'sharp';
-import { article, prixTexte } from '../commun.js';
+import { article, prixTexte, risques } from '../commun.js';
 
 test('prix : « À donner », montant à la française, jamais un faux don', () => {
   assert.equal(prixTexte('vente', 12), '12\u00a0€');
@@ -11,6 +11,13 @@ test('prix : « À donner », montant à la française, jamais un faux don', () 
   assert.equal(prixTexte('vente', 1500), '1\u00a0500\u00a0€', 'mêmes espaces côté serveur et navigateur');
   assert.equal(prixTexte('don', 12), 'À donner');
   for (const m of [0, -5, null, '', 'abc', Infinity]) assert.equal(prixTexte('vente', m), 'Prix à préciser', String(m));
+});
+
+test('messages : avertissement sur les numéros, e-mails, moyens de paiement et liens', () => {
+  assert.deepEqual(risques('Appelez-moi au 06 12 34 56 78'), ['un numéro de téléphone']);
+  assert.deepEqual(risques('+33 6 12 34 56 78 ou noe@exemple.fr'), ['un numéro de téléphone', 'une adresse e-mail']);
+  assert.deepEqual(risques('Payez par PayPal : https://paypal.me/x'), ['un moyen de paiement', 'un lien']);
+  assert.deepEqual(risques('Bonjour, à jeudi 16 h ? Le manuel fait 12 €.'), []);
 });
 
 const url = process.env.TEST_DATABASE_URL;
@@ -54,17 +61,18 @@ if (!url) {
     return async (chemin, corps, entetes = {}) => {
       const r = await fetch(adresse + chemin, { method: corps ? 'POST' : 'GET', body: corps, headers: { cookie, ...entetes }, redirect: 'manual' });
       cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie;
-      return { statut: r.status, lieu: r.headers.get('location'), type: r.headers.get('content-type'), page: await r.text() };
+      return { statut: r.status, lieu: r.headers.get('location'), type: r.headers.get('content-type'), page: await r.text(), cookie };
     };
   };
   const form = (o) => new URLSearchParams(o);
   const inscrire = (qui, prenom, email, mdp) => qui('/compte/inscription', form({ prenom, email, mdp, majeur: 'oui' }));
   const compter = async (table) => (await db.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
+  const compterOu = async (table, ou, args) => (await db.query(`SELECT count(*)::int AS n FROM ${table} WHERE ${ou}`, args)).rows[0].n;
   const octets = async (chemin) => Buffer.from(await (await fetch(adresse + chemin)).arrayBuffer());
 
   test('migrations : rejouées sans effet', async () => {
     await migrer(db);
-    assert.equal(await compter('migrations.jouees'), 3);
+    assert.equal(await compter('migrations.jouees'), 4);
   });
 
   test('une adresse IPv6 compte pour tout son /64', () => {
@@ -240,7 +248,7 @@ if (!url) {
     r = await visiteur()('/compte/connexion', form({ email: 'noe@exemple.fr', mdp: 'motdepasse2' }));
     assert.equal(r.statut, 429, 'compte bloqué un quart d’heure, même avec le bon mot de passe');
 
-    // supprimer son compte : mot de passe exigé, puis annonces et conversations effacées
+    // supprimer son compte : mot de passe exigé ; ses annonces partent, la conversation reste chez Noé, anonymisée
     r = await ines('/compte/supprimer', form({ mdp: 'mauvais' }));
     assert.equal(r.statut, 400);
     assert.match(r.page, /Mot de passe incorrect/);
@@ -248,7 +256,18 @@ if (!url) {
     r = await ines('/compte/supprimer', form({ mdp: 'motdepasse1' }));
     assert.equal(r.lieu, '/?info=compte-supprime');
     assert.equal(await compter('annonces'), 0);
-    assert.equal(await compter('conversations'), 0);
+    assert.equal(await compter('conversations'), 1);
+    r = await noe(`/messages/${conv}`);
+    assert.match(r.page, /Membre supprimé/);
+    assert.match(r.page, /Oui, jeudi à 16 h \?/, 'Noé garde les messages reçus');
+    assert.match(r.page, /Calculatrice collège \(annonce retirée\)/, 'le titre de l’annonce reste dans la conversation');
+    assert.match(r.page, /Ce membre a supprimé son compte/);
+    assert.equal((await noe(`/messages/${conv}`, form({ texte: 'Allô ?' }))).lieu, `/messages/${conv}?info=ferme#fin`);
+    const u = (await db.query(`SELECT email, mdp, ville FROM utilisateurs WHERE prenom = 'Membre supprimé'`)).rows;
+    assert.deepEqual(u, [{ email: null, mdp: null, ville: null }]);
+    assert.equal((await db.query('SELECT email FROM comptes_clos')).rows[0].email, 'ines@exemple.fr', 'gardé un an à part');
+    assert.equal((await anonyme('/compte/connexion', form({ email: 'ines@exemple.fr', mdp: 'motdepasse1' }))).statut, 401);
+    assert.equal((await inscrire(visiteur(), 'Inès', 'ines@exemple.fr', 'motdepasse1')).statut, 303, 'l’adresse est libre à nouveau');
   });
 
   test('établissements et bouche-à-oreille', async () => {
@@ -297,7 +316,7 @@ if (!url) {
     // ni dans la page ni dans ses données d'hydratation : l'école d'une annonce reste entre membres
     r = await anonyme(`/annonces/${annonce}`);
     assert.doesNotMatch(r.page, /Pour les familles|0440022K|Jules Verne|Devant le lycée/);
-    assert.match(r.page, /<script type="application\/json" id="donnees">/);
+    assert.match(r.page, /<script type="application\/json" id="hydratation">/);
 
     // la page de l'établissement : invitation pour les visiteurs, annonces et partage pour les membres
     r = await anonyme('/etablissements/0440022K');
@@ -322,5 +341,130 @@ if (!url) {
     await zoe('/etablissements/0440022K/quitter', form({}));
     assert.equal((await db.query('SELECT uai FROM annonces WHERE id = $1', [annonce])).rows[0].uai, null);
     assert.match((await ali('/?etab=mes')).page, /Mes établissements : 0 annonce</);
+  });
+
+  test('messagerie sûre et modération', async () => {
+    const eva = visiteur(), max = visiteur(), anonyme = visiteur();
+    await inscrire(eva, 'Éva', 'eva@exemple.fr', 'motdepasse8');
+    await inscrire(max, 'Max', 'max@exemple.fr', 'motdepasse9');
+    const deposer = (qui, titre) => qui('/donner', form({ mode: 'don', titre, categorie: 'arts', niveau: 'Primaire', etat: 'Bon état',
+      description: 'Complet.', ville: 'Nantes', remise: 'Devant la médiathèque' }));
+    await deposer(eva, 'Boîte de peinture');
+    await deposer(eva, 'Flûte à bec');
+    const ids = Object.fromEntries((await db.query(`SELECT titre, id FROM annonces WHERE titre IN ('Boîte de peinture', 'Flûte à bec')`)).rows.map((a) => [a.titre, a.id]));
+    const peinture = ids['Boîte de peinture'], flute = ids['Flûte à bec'];
+    let r = await max(`/annonces/${peinture}/contacter`, form({ texte: 'Bonjour ! Mon numéro : 06 12 34 56 78' }));
+    const conv = r.lieu.match(/\d+/)[0];
+    assert.match((await eva(`/messages/${conv}`)).page, /Ce message contient un numéro de téléphone/);
+
+    // bloquer : plus de messages dans un sens comme dans l'autre, ni de nouveau contact
+    assert.equal((await eva(`/messages/${conv}/bloquer`, form({}))).lieu, `/messages/${conv}?info=bloque`);
+    assert.equal((await max(`/messages/${conv}`, form({ texte: 'Allô ?' }))).lieu, `/messages/${conv}?info=ferme#fin`);
+    assert.equal((await eva(`/messages/${conv}`, form({ texte: 'Non.' }))).lieu, `/messages/${conv}?info=ferme#fin`);
+    assert.equal((await max(`/annonces/${flute}/contacter`, form({ texte: 'Et la flûte ?' }))).lieu, `/annonces/${flute}?info=injoignable`);
+    assert.match((await max(`/messages/${conv}`)).page, /Vous ne pouvez plus écrire dans cette conversation/);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM messages WHERE conversation_id = $1', [conv])).rows[0].n, 1);
+    await eva(`/messages/${conv}/debloquer`, form({}));
+    assert.equal((await max(`/messages/${conv}`, form({ texte: 'Toujours libre ?' }))).lieu, `/messages/${conv}#fin`);
+
+    // signaler un membre : les derniers messages sont copiés pour la modération, une seule fois par conversation
+    r = await eva(`/messages/${conv}/signaler`, form({ motif: 'harcelement', texte: 'Insistant.' }));
+    assert.equal(r.lieu, `/messages/${conv}?info=signalement-membre`);
+    await eva(`/messages/${conv}/signaler`, form({ motif: 'autre' }));
+    const sig = (await db.query(`SELECT type, motif, texte, extrait FROM signalements WHERE conversation_id = $1`, [conv])).rows;
+    assert.equal(sig.length, 1);
+    assert.equal(sig[0].motif, 'harcelement');
+    assert.match(sig[0].extrait, /Max \(.*\) : Toujours libre \?/);
+    assert.equal((await anonyme(`/messages/${conv}/signaler`, form({ motif: 'autre' }))).lieu, '/compte?suite=%2F');
+
+    // un visiteur peut signaler une annonce : explication, nom, e-mail et bonne foi exigés (DSA)
+    assert.match((await anonyme(`/annonces/${flute}`)).page, new RegExp(`href="/annonces/${flute}/signaler"`));
+    r = await anonyme(`/annonces/${flute}/signaler`, form({ motif: 'arnaque', texte: 'court' }));
+    assert.equal(r.statut, 400);
+    for (const t of ['Expliquez en quelques mots', 'Indiquez votre nom', 'adresse e-mail valide', 'Cochez cette case']) assert.match(r.page, new RegExp(t));
+    r = await anonyme(`/annonces/${flute}/signaler`, form({ motif: 'arnaque', texte: 'Demande un paiement à l’avance.', nom: 'Paul Martin', email: 'paul@exemple.fr', bonne_foi: 'oui' }));
+    assert.equal(r.lieu, `/annonces/${flute}?info=signalement`);
+    const visiteurSig = (await db.query('SELECT auteur_id, contact, extrait FROM signalements WHERE annonce_id = $1', [flute])).rows[0];
+    assert.deepEqual([visiteurSig.auteur_id, visiteurSig.contact], [null, 'Paul Martin <paul@exemple.fr>']);
+    assert.match(visiteurSig.extrait, /^Flûte à bec/);
+    assert.equal((await eva(`/annonces/${flute}/signaler`, form({ motif: 'arnaque' }))).lieu, `/annonces/${flute}`, 'pas sa propre annonce');
+
+    // la modération : réservée aux modérateurs, nommés en ligne de commande
+    const mod = visiteur();
+    await inscrire(mod, 'Modo', 'modo@exemple.fr', 'motdepasse0');
+    assert.equal((await mod('/moderation')).statut, 404);
+    const { execFileSync } = await import('node:child_process');
+    execFileSync(process.execPath, ['moderateur.js', 'MODO@exemple.fr'], { env: { ...process.env, DATABASE_URL: url } });
+    r = await mod('/moderation');
+    assert.equal(r.statut, 200);
+    assert.match(r.page, /Flûte à bec/);
+    assert.match(r.page, /Paul Martin &lt;paul@exemple.fr&gt;/);
+    assert.match(r.page, /Insistant\./);
+    assert.equal((await eva('/moderation')).statut, 404);
+    assert.equal((await anonyme('/moderation')).statut, 404, 'un visiteur ne sait même pas que la page existe');
+    assert.equal((await eva('/moderation/decisions', form({ cle: `annonce:${flute}`, action: 'masquer' }))).statut, 404);
+
+    // masquer une annonce : explication obligatoire, l'annonce disparaît, son autrice voit le motif
+    r = await mod('/moderation/decisions', form({ cle: `annonce:${flute}`, action: 'masquer', motif: 'arnaque' }));
+    assert.equal(r.lieu, '/moderation?info=explication');
+    r = await mod('/moderation/decisions', form({ cle: `annonce:${flute}`, action: 'masquer', motif: 'arnaque', explication: 'Demander un paiement à l’avance est interdit (article 4 des conditions).' }));
+    assert.equal(r.lieu, '/moderation?info=decision');
+    assert.equal((await anonyme(`/annonces/${flute}`)).statut, 404);
+    assert.doesNotMatch((await anonyme('/?q=flute')).page, /Flûte à bec/);
+    r = await eva('/donner/mes');
+    assert.match(r.page, /Retirée par la modération/);
+    assert.match(r.page, /Demander un paiement à l’avance est interdit/);
+    assert.equal((await eva(`/annonces/${flute}`)).statut, 200, 'son autrice la voit encore');
+    assert.equal(await compterOu('signalements', 'traite_le IS NULL AND annonce_id = $1', [flute]), 0);
+
+    // suspendre un membre : déconnecté, ne peut plus se connecter, voit le motif après le bon mot de passe
+    assert.equal((await mod('/moderation/decisions', form({ cle: `membre:${(await db.query(`SELECT id FROM utilisateurs WHERE email = 'modo@exemple.fr'`)).rows[0].id}`, action: 'suspendre', explication: 'Pour voir.' }))).lieu, '/moderation?info=soi-meme');
+    const idMax = (await db.query(`SELECT id FROM utilisateurs WHERE email = 'max@exemple.fr'`)).rows[0].id;
+    await mod('/moderation/decisions', form({ cle: `membre:${idMax}`, action: 'suspendre', motif: 'harcelement', explication: 'Messages insistants malgré un refus.' }));
+    assert.match((await max('/messages')).lieu, /^\/compte\?suite=/);
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'max@exemple.fr', mdp: 'faux' }))).statut, 401);
+    r = await visiteur()('/compte/connexion', form({ email: 'max@exemple.fr', mdp: 'motdepasse9' }));
+    assert.equal(r.statut, 403);
+    assert.match(r.page, /Votre compte est suspendu depuis le .*Messages insistants malgré un refus\./);
+    assert.match((await eva(`/messages/${conv}`)).page, /Vous ne pouvez plus écrire dans cette conversation/);
+
+    // le journal garde chaque décision ; une décision en vigueur peut être annulée
+    r = await mod('/moderation?vue=journal');
+    assert.match(r.page, /Annonce masquée/);
+    assert.match(r.page, /Compte suspendu/);
+    const masquage = (await db.query(`SELECT id FROM decisions WHERE action = 'masquer'`)).rows[0].id;
+    await mod(`/moderation/decisions/${masquage}/annuler`, form({}));
+    assert.equal((await anonyme(`/annonces/${flute}`)).statut, 200);
+    assert.deepEqual((await db.query('SELECT action FROM decisions ORDER BY id')).rows.map((d) => d.action), ['masquer', 'suspendre', 'retablir_annonce']);
+    assert.doesNotMatch((await mod('/moderation')).page, /Flûte à bec|Insistant\./, 'les deux dossiers sont traités');
+
+    // journal d'identification : chaque publication garde son adresse et son port, un an au plus
+    const ops = (await db.query(`SELECT DISTINCT operation FROM journal_identification WHERE ip IS NOT NULL AND port IS NOT NULL`)).rows.map((o) => o.operation).sort();
+    assert.deepEqual(ops, ['annonce', 'avis', 'inscription', 'message', 'signalement']);
+    await db.query(`INSERT INTO journal_identification (operation, ip, cree_le) VALUES ('vieux', '203.0.113.7', now() - interval '13 months')`);
+    await db.query(`UPDATE comptes_clos SET clos_le = now() - interval '13 months'`);
+    await db.query(`UPDATE signalements SET traite_le = now() - interval '13 months' WHERE annonce_id = $1`, [flute]);
+    const { purger } = await import('../server.js');
+    await purger();
+    assert.equal(await compterOu('journal_identification', `operation = 'vieux'`), 0);
+    assert.equal(await compter('comptes_clos'), 0);
+    assert.equal(await compterOu('signalements', 'annonce_id = $1', [flute]), 0, 'signalements traités depuis plus d’un an');
+    assert.ok(await compter('journal_identification') > 0, 'les entrées récentes restent');
+
+    // pages légales, et export des données (RGPD)
+    for (const [chemin, titre] of [['/mentions-legales', 'Mentions légales'], ['/conditions', 'Objets et contenus interdits'], ['/confidentialite', 'Vos droits']]) {
+      r = await anonyme(chemin);
+      assert.equal(r.statut, 200, chemin);
+      assert.match(r.page, new RegExp(titre));
+    }
+    const exp = await fetch(`${adresse}/compte/export`, { headers: { cookie: (await eva('/compte')).cookie } });
+    assert.match(exp.headers.get('content-disposition'), /attachment; filename="seconde-classe-mes-donnees.json"/);
+    const json = await exp.json();
+    assert.equal(json.compte.email, 'eva@exemple.fr');
+    assert.deepEqual(json.annonces.map((a) => a.titre).sort(), ['Boîte de peinture', 'Flûte à bec']);
+    assert.ok(json.conversations[0].messages.some((m) => !m.de_moi && m.texte === 'Toujours libre ?'));
+    assert.ok(json.journal_identification.some((j) => j.operation === 'inscription' && j.ip));
+    assert.doesNotMatch(JSON.stringify(json), /max@exemple\.fr|modo@exemple\.fr/, 'jamais l’adresse des autres');
+    assert.equal((await anonyme('/compte/export')).statut, 303);
   });
 }

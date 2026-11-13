@@ -8,7 +8,9 @@ import express from 'express';
 import pg from 'pg';
 import qrcode from 'qrcode-generator';
 import sharp from 'sharp';
-import { article, CATEGORIES, decrire, ETATS, MOTIFS, NIVEAUX, PAR_PAGE, prixTexte, urlPhoto, versRecherche } from './commun.js';
+import {
+  article, CATEGORIES, decrire, ETATS, libelleMotif, MOTIFS, MOTIFS_DECISION, MOTIFS_MEMBRE, NIVEAUX, PAR_PAGE, prixTexte, urlPhoto, versRecherche,
+} from './commun.js';
 
 if (!process.env.DATABASE_URL) throw new Error('Définissez DATABASE_URL, par exemple postgres://seconde:motdepasse@localhost/seconde_classe');
 const PROD = process.env.NODE_ENV === 'production';
@@ -48,6 +50,14 @@ const INFOS = new Map(Object.entries({
   'trop-etablissements': ['Vous suivez déjà 3 établissements. Retirez-en un pour en ajouter un autre.', 'erreur'],
   annuaire: ['L’annuaire de l’Éducation nationale ne répond pas. Réessayez dans un instant.', 'erreur'],
   trop: ['Vous avez fait trop d’envois en peu de temps. Réessayez dans quelques minutes.', 'erreur'],
+  'signalement-membre': ['Merci. Nous allons examiner cette conversation.'],
+  bloque: ['Ce membre est bloqué : il ne peut plus vous écrire ni vous contacter.'],
+  debloque: ['Ce membre est débloqué.'],
+  ferme: ['Vous ne pouvez plus écrire dans cette conversation.', 'erreur'],
+  decision: ['Décision enregistrée. La personne concernée en voit le motif.'],
+  injoignable: ['Vous ne pouvez pas contacter ce membre.', 'erreur'],
+  explication: ['Expliquez la décision en quelques phrases : la personne concernée la lira.', 'erreur'],
+  'soi-meme': ['Un modérateur ne prend pas de décision qui le concerne.', 'erreur'],
 }));
 const info = (req) => INFOS.get(req.query.info);
 
@@ -125,12 +135,14 @@ function annoncesSql(r, moi) {
   }
   const favori = moi ? `EXISTS (SELECT 1 FROM favoris f WHERE f.annonce_id = a.id AND f.utilisateur_id = ${r.$(moi.id)})` : 'false';
   return `SELECT a.id, a.vendeur_id, a.titre, a.mode, a.prix, a.categorie, a.niveau, a.etat, a.description, a.ville,
-      a.remise, a.statut, a.recherche, a.uai, a.cree_le, extract(epoch FROM a.photo_maj)::bigint AS photo_v, ${km} AS km, ${favori} AS favori
+      a.remise, a.statut, a.recherche, a.uai, a.cree_le, extract(epoch FROM a.photo_maj)::bigint AS photo_v, ${km} AS km, ${favori} AS favori,
+      -- masquée par la modération, ou vendeur suspendu : plus visible des autres membres
+      (a.masquee_le IS NOT NULL OR EXISTS (SELECT 1 FROM utilisateurs v WHERE v.id = a.vendeur_id AND v.suspendu_le IS NOT NULL)) AS cachee
     FROM annonces a`;
 }
 
 function filtres(r, p, moi) {
-  const w = [`a.statut <> 'terminee'`];
+  const w = [`a.statut <> 'terminee'`, 'NOT a.cachee'];
   for (const mot of norm(p.q).split(/\s+/).filter(Boolean)) w.push(`strpos(a.recherche, ${r.$(mot)}) > 0`);
   if (p.cat) w.push(`a.categorie = ${r.$(p.cat)}`);
   if (p.type !== 'tout') w.push(`a.mode = ${r.$(p.type)}`);
@@ -299,11 +311,13 @@ app.get('/sante', async (req, res) => {
 app.use(async (req, res, next) => {
   const jeton = jetonDe(req);
   if (jeton) {
-    req.moi = await un(`SELECT u.id, u.prenom, u.ville, u.lat, u.lon,
+    req.moi = await un(`SELECT u.id, u.prenom, u.ville, u.lat, u.lon, u.moderateur,
+        CASE WHEN u.moderateur THEN (SELECT count(*)::int FROM signalements WHERE traite_le IS NULL) END AS a_moderer,
         (SELECT count(*)::int FROM conversations c WHERE (c.acheteur_id = u.id AND c.non_lu_acheteur) OR (c.vendeur_id = u.id AND c.non_lu_vendeur)) AS non_lus,
         (SELECT count(*)::int FROM favoris f WHERE f.utilisateur_id = u.id) AS nb_favoris,
         (SELECT count(*)::int FROM membres_etablissements m WHERE m.utilisateur_id = u.id) AS nb_etablissements
-      FROM sessions s JOIN utilisateurs u ON u.id = s.utilisateur_id WHERE s.jeton = $1 AND s.expire_le > now()`, [sha(jeton)]);
+      FROM sessions s JOIN utilisateurs u ON u.id = s.utilisateur_id
+      WHERE s.jeton = $1 AND s.expire_le > now() AND u.suspendu_le IS NULL AND u.supprime_le IS NULL`, [sha(jeton)]);
   }
   // une page personnelle ne doit pas réapparaître avec le bouton Retour sur un ordinateur partagé
   if (req.moi) res.set('Cache-Control', 'no-store');
@@ -356,7 +370,28 @@ const pourCarte = (a, moi) => ({
 const pourMoi = (moi) => moi && {
   prenom: moi.prenom, ville: moi.ville, situe: moi.lat != null,
   non_lus: moi.non_lus, nb_favoris: moi.nb_favoris, nb_etablissements: moi.nb_etablissements,
+  ...(moi.moderateur && { moderateur: true, a_moderer: moi.a_moderer }),
 };
+
+// Journal d'identification (LCEN) : qui publie quoi, depuis quelle adresse et quel port (Nginx transmet le port d'origine).
+const tracer = (req, operation, objet, utilisateur = req.moi?.id) => db.query(
+  'INSERT INTO journal_identification (utilisateur_id, operation, objet, ip, port) VALUES ($1, $2, $3, $4, $5)',
+  [utilisateur ?? null, operation, objet, req.ip ?? null, Number(req.get('x-port-source')) || req.socket.remotePort || null]);
+
+// Effacé au bout d'un an (LCEN) : le journal d'identification et ce que gardent les comptes clos. Et les sessions expirées.
+export async function purger() {
+  await db.query(`DELETE FROM journal_identification WHERE cree_le < now() - interval '1 year'`);
+  await db.query(`DELETE FROM comptes_clos WHERE clos_le < now() - interval '1 year'`);
+  await db.query(`DELETE FROM signalements WHERE traite_le < now() - interval '1 year'`);
+  await db.query('DELETE FROM sessions WHERE expire_le < now()');
+}
+
+// L'adresse où contester une décision ou exercer ses droits (pages légales, motifs de modération).
+const CONTACT = process.env.CONTACT_EMAIL || null;
+
+// Deux membres dont l'un a bloqué l'autre ne peuvent plus s'écrire.
+const bloques = async (a, b) => Boolean(await un(
+  'SELECT 1 FROM blocages WHERE (bloqueur_id = $1 AND bloque_id = $2) OR (bloqueur_id = $2 AND bloque_id = $1)', [a, b]));
 
 // `props` part aussi en JSON dans la page, lisible par tous : chaque route n'y met que ce que la page montre.
 function rendre(req, res, { titre, courant, vue, props = {}, statut = 200, partage = {} }) {
@@ -407,12 +442,13 @@ app.get('/annonces/:id', async (req, res) => {
       e.nom AS etab_nom, e.commune AS etab_commune
     FROM (${annoncesSql(r, moi)}) a JOIN utilisateurs u ON u.id = a.vendeur_id LEFT JOIN etablissements e ON e.uai = a.uai
     WHERE a.id = ${r.$(req.params.id)}`, r.args);
-  if (!a) return pasTrouve(req, res);
+  // masquée par la modération : seuls le vendeur et les modérateurs la voient encore
+  if (!a || (a.cachee && a.vendeur_id !== moi?.id && !moi?.moderateur)) return pasTrouve(req, res);
   const r2 = requete();
   const similaires = await q(`SELECT * FROM (${annoncesSql(r2, moi)}) a WHERE a.categorie = ${r2.$(a.categorie)}
-    AND a.id <> ${r2.$(a.id)} AND a.statut <> 'terminee' ORDER BY a.cree_le DESC LIMIT 4`, r2.args);
+    AND a.id <> ${r2.$(a.id)} AND a.statut <> 'terminee' AND NOT a.cachee ORDER BY a.cree_le DESC LIMIT 4`, r2.args);
   const detail = {
-    ...pourCarte(a, moi), description: a.description, conv_id: a.conv_id,
+    ...pourCarte(a, moi), description: a.description, conv_id: a.conv_id, cachee: a.cachee,
     vendeur_prenom: a.vendeur_prenom, vendeur_depuis: a.vendeur_depuis, vendeur_note: a.vendeur_note, vendeur_avis: a.vendeur_avis,
     // le lieu de remise et l'école ne vont qu'aux membres connectés
     ...(moi && { remise: a.remise, uai: a.uai, etab_nom: a.etab_nom, etab_commune: a.etab_commune }),
@@ -455,27 +491,63 @@ const envoyer = (conversation, auteur, contenu) => db.query(`WITH m AS (
   WHERE id = $1`, [conversation, auteur, contenu]);
 
 app.post('/annonces/:id/contacter', connecte, async (req, res) => {
-  const a = await un(`SELECT id, vendeur_id FROM annonces WHERE id = $1 AND statut <> 'terminee' AND vendeur_id <> $2`, [req.params.id, req.moi.id]);
+  const a = await un(`SELECT a.id, a.vendeur_id, a.titre FROM annonces a JOIN utilisateurs v ON v.id = a.vendeur_id
+    WHERE a.id = $1 AND a.statut <> 'terminee' AND a.vendeur_id <> $2 AND a.masquee_le IS NULL AND v.suspendu_le IS NULL`, [req.params.id, req.moi.id]);
   if (!a) return pasTrouve(req, res);
   const contenu = champ(req, 'texte', 2000);
   if (!contenu) return res.redirect(303, `/annonces/${a.id}`);
+  if (await bloques(req.moi.id, a.vendeur_id)) return res.redirect(303, `/annonces/${a.id}?info=injoignable`);
   if (limite('message', req.moi.id)) return res.redirect(303, `/annonces/${a.id}?info=trop`);
-  const { id } = await un(`INSERT INTO conversations (annonce_id, acheteur_id, vendeur_id) VALUES ($1, $2, $3)
-    ON CONFLICT (annonce_id, acheteur_id) DO UPDATE SET maj_le = now() RETURNING id`, [a.id, req.moi.id, a.vendeur_id]);
+  const { id } = await un(`INSERT INTO conversations (annonce_id, acheteur_id, vendeur_id, titre_annonce) VALUES ($1, $2, $3, $4)
+    ON CONFLICT (annonce_id, acheteur_id) DO UPDATE SET maj_le = now() RETURNING id`, [a.id, req.moi.id, a.vendeur_id, a.titre]);
   await envoyer(id, req.moi.id, contenu);
+  await tracer(req, 'message', `conversation:${id}`);
   noter('message', req.moi.id);
   res.redirect(303, `/messages/${id}#fin`);
 });
 
-app.post('/annonces/:id/signaler', connecte, async (req, res) => {
-  const motif = parmi(req.form.get('motif'), MOTIFS.map(([id]) => id));
-  if (motif && limite('signalement', req.moi.id)) return res.redirect(303, `/annonces/${req.params.id}?info=trop`);
-  if (motif) {
-    await db.query(`INSERT INTO signalements (annonce_id, auteur_id, motif)
-      SELECT id, $2, $3 FROM annonces WHERE id = $1 AND vendeur_id <> $2 ON CONFLICT DO NOTHING`, [req.params.id, req.moi.id, motif]);
-    noter('signalement', req.moi.id);
+// Signaler une annonce : ouvert aux visiteurs (LCEN, DSA art. 16). Un visiteur explique le problème, donne son nom
+// et son e-mail, et déclare agir de bonne foi ; un membre choisit un motif, les précisions sont facultatives.
+const annonceSignalable = (req) => un(`SELECT a.id, a.vendeur_id, a.titre, a.description FROM annonces a
+  JOIN utilisateurs v ON v.id = a.vendeur_id WHERE a.id = $1 AND a.masquee_le IS NULL AND v.suspendu_le IS NULL`, [req.params.id]);
+const pageSignaler = (req, res, a, v = {}, erreurs = {}, statut = 200) => rendre(req, res, {
+  titre: 'Signaler une annonce', statut, vue: 'signaler', props: { a: { id: a.id, titre: a.titre }, motifs: MOTIFS, v, erreurs },
+});
+
+app.get('/annonces/:id/signaler', async (req, res) => {
+  const a = await annonceSignalable(req);
+  if (!a) return pasTrouve(req, res);
+  pageSignaler(req, res, a);
+});
+
+app.post('/annonces/:id/signaler', async (req, res) => {
+  const a = await annonceSignalable(req);
+  if (!a) return pasTrouve(req, res);
+  if (a.vendeur_id === req.moi?.id) return res.redirect(303, `/annonces/${a.id}`);
+  const v = { motif: champ(req, 'motif', 20), texte: champ(req, 'texte', 1000), nom: champ(req, 'nom', 80), email: champ(req, 'email').toLowerCase(),
+    bonne_foi: req.form.get('bonne_foi') === 'oui' };
+  const motif = parmi(v.motif, MOTIFS.map(([id]) => id));
+  const qui = req.moi?.id ?? reseau(req.ip);
+  if (limite('signalement', qui)) {
+    if (req.moi) return res.redirect(303, `/annonces/${a.id}?info=trop`);
+    return pageSignaler(req, res, a, v, { general: 'Trop de signalements depuis votre connexion. Réessayez dans une heure.' }, 429);
   }
-  res.redirect(303, `/annonces/${req.params.id}${motif ? '?info=signalement' : ''}`);
+  if (req.moi && !motif) return res.redirect(303, `/annonces/${a.id}`);
+  if (!req.moi) {
+    const e = {};
+    if (!motif) e.motif = 'Choisissez un motif.';
+    if (v.texte.length < 10) e.texte = 'Expliquez en quelques mots pourquoi cette annonce pose problème.';
+    if (!v.nom) e.nom = 'Indiquez votre nom.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) e.email = 'Indiquez une adresse e-mail valide, pour que nous puissions vous répondre.';
+    if (!v.bonne_foi) e.bonne_foi = 'Cochez cette case pour envoyer le signalement.';
+    if (Object.keys(e).length) return pageSignaler(req, res, a, v, e, 400);
+  }
+  const { rows } = await db.query(`INSERT INTO signalements (type, annonce_id, cible_id, auteur_id, motif, texte, contact, extrait)
+    VALUES ('annonce', $1, $2, $3, $4, $5, $6, $7) ON CONFLICT (annonce_id, auteur_id) DO NOTHING RETURNING id`,
+  [a.id, a.vendeur_id, req.moi?.id ?? null, motif, v.texte, req.moi ? null : `${v.nom} <${v.email}>`, `${a.titre}\n\n${a.description}`]);
+  if (rows.length) await tracer(req, 'signalement', `signalement:${rows[0].id}`);
+  noter('signalement', qui);
+  res.redirect(303, `/annonces/${a.id}?info=signalement`);
 });
 
 app.post('/annonces/:id/statut', connecte, async (req, res) => {
@@ -583,22 +655,29 @@ app.post('/donner', connecte, async (req, res) => {
         photo = coalesce($14, photo), photo_mini = CASE WHEN $14::bytea IS NULL THEN photo_mini ELSE $15 END,
         photo_type = coalesce($16, photo_type), photo_maj = CASE WHEN $14::bytea IS NULL THEN photo_maj ELSE now() END, uai = $17
       WHERE id = $18 AND vendeur_id = $1`, [...valeurs, f.id]);
+    await tracer(req, 'modification', `annonce:${f.id}`);
   } else {
-    await db.query(`INSERT INTO annonces (vendeur_id, titre, mode, prix, categorie, niveau, etat, description, ville, lat, lon, remise,
+    const { id } = await un(`INSERT INTO annonces (vendeur_id, titre, mode, prix, categorie, niveau, etat, description, ville, lat, lon, remise,
         recherche, photo, photo_mini, photo_type, photo_maj, uai)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-        CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END, $17)`, valeurs);
+        CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END, $17) RETURNING id`, valeurs);
+    await tracer(req, 'annonce', `annonce:${id}`);
     noter('annonce', req.moi.id);
   }
   res.redirect(303, `/donner/mes?info=${f.id ? 'modifiee' : 'publiee'}`);
 });
 
 app.get('/donner/mes', connecte, async (req, res) => {
-  const annonces = await q(`SELECT id, titre, mode, prix, statut, categorie, extract(epoch FROM photo_maj)::bigint AS photo_v
-    FROM annonces WHERE vendeur_id = $1 ORDER BY cree_le DESC`, [req.moi.id]);
+  // une annonce masquée montre à son auteur le motif de la décision (DSA, art. 17)
+  const annonces = await q(`SELECT a.id, a.titre, a.mode, a.prix, a.statut, a.categorie, extract(epoch FROM a.photo_maj)::bigint AS photo_v,
+      d.motif AS masquee_motif, d.explication AS masquee_explication, d.cree_le AS masquee_le
+    FROM annonces a LEFT JOIN LATERAL (SELECT motif, explication, cree_le FROM decisions
+      WHERE annonce_id = a.id AND action = 'masquer' ORDER BY cree_le DESC LIMIT 1) d ON a.masquee_le IS NOT NULL
+    WHERE a.vendeur_id = $1 ORDER BY a.cree_le DESC`, [req.moi.id]);
+  for (const a of annonces) if (a.masquee_motif) a.masquee_motif = libelleMotif(a.masquee_motif);
   rendre(req, res, {
     titre: 'Mes annonces', courant: 'donner', vue: 'mesAnnonces',
-    props: { annonces, supprimer: Number(req.query.supprimer), info: info(req) },
+    props: { annonces, supprimer: Number(req.query.supprimer), info: info(req), contact: CONTACT },
   });
 });
 
@@ -606,11 +685,16 @@ app.get('/donner/mes', connecte, async (req, res) => {
 
 app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
   const moi = req.moi.id;
-  const conversations = await q(`SELECT c.id, c.annonce_id, a.titre, a.mode, a.prix, extract(epoch FROM a.photo_maj)::bigint AS photo_v,
-      CASE WHEN c.acheteur_id = $1 THEN v.prenom ELSE ach.prenom END AS avec,
-      CASE WHEN c.acheteur_id = $1 THEN c.non_lu_acheteur ELSE c.non_lu_vendeur END AS non_lu
+  const conversations = await q(`SELECT c.id, a.id AS annonce_id, coalesce(a.titre, c.titre_annonce) AS titre, a.mode, a.prix,
+      extract(epoch FROM a.photo_maj)::bigint AS photo_v, o.prenom AS avec, o.supprime_le IS NOT NULL AS avec_supprime,
+      CASE WHEN c.acheteur_id = $1 THEN c.non_lu_acheteur ELSE c.non_lu_vendeur END AS non_lu,
+      EXISTS (SELECT 1 FROM blocages b WHERE b.bloqueur_id = $1 AND b.bloque_id = o.id) AS je_bloque,
+      -- fermée : l'autre m'a bloqué, est suspendu ou a supprimé son compte (sans dire lequel)
+      (o.supprime_le IS NOT NULL OR o.suspendu_le IS NOT NULL
+        OR EXISTS (SELECT 1 FROM blocages b WHERE b.bloqueur_id = o.id AND b.bloque_id = $1)) AS fermee,
+      EXISTS (SELECT 1 FROM signalements s WHERE s.conversation_id = c.id AND s.auteur_id = $1 AND s.type = 'membre') AS signale
     FROM conversations c LEFT JOIN annonces a ON a.id = c.annonce_id
-      JOIN utilisateurs v ON v.id = c.vendeur_id JOIN utilisateurs ach ON ach.id = c.acheteur_id
+      JOIN utilisateurs o ON o.id = CASE WHEN c.acheteur_id = $1 THEN c.vendeur_id ELSE c.acheteur_id END
     WHERE $1 IN (c.acheteur_id, c.vendeur_id) ORDER BY c.maj_le DESC`, [moi]);
   const conv = req.params.id ? conversations.find((c) => c.id === Number(req.params.id)) : conversations[0];
   if (req.params.id && !conv) return pasTrouve(req, res);
@@ -631,6 +715,7 @@ app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
     titre: 'Messages', courant: 'messages', vue: 'messages',
     props: {
       conversations, conv: conv ?? null, peutNoter, monAvis: monAvis ?? null, info: info(req), ouverte: Boolean(req.params.id),
+      motifs: MOTIFS_MEMBRE,
       // qui a écrit quoi, sans les identifiants des membres
       msgs: msgs.map((m) => ({ de_moi: m.auteur_id === moi, texte: m.texte, cree_le: m.cree_le })),
       erreurMessage: req.query.info === 'vide' ? 'Écrivez votre message.' : undefined,
@@ -638,27 +723,67 @@ app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
   });
 });
 
+// Une conversation de `moi`, avec l'autre personne (null si ce n'est pas la sienne).
+const maConversation = (req) => un(`SELECT c.id, o.id AS autre, o.suspendu_le IS NOT NULL OR o.supprime_le IS NOT NULL AS partie
+  FROM conversations c JOIN utilisateurs o ON o.id = CASE WHEN c.acheteur_id = $2 THEN c.vendeur_id ELSE c.acheteur_id END
+  WHERE c.id = $1 AND $2 IN (c.acheteur_id, c.vendeur_id)`, [req.params.id, req.moi.id]);
+
 app.post('/messages/:id', connecte, async (req, res) => {
-  const conv = await un('SELECT id FROM conversations WHERE id = $1 AND $2 IN (acheteur_id, vendeur_id)', [req.params.id, req.moi.id]);
+  const conv = await maConversation(req);
   if (!conv) return pasTrouve(req, res);
   const contenu = champ(req, 'texte', 2000);
   if (!contenu) return res.redirect(303, `/messages/${conv.id}?info=vide#fin`);
+  if (conv.partie || await bloques(req.moi.id, conv.autre)) return res.redirect(303, `/messages/${conv.id}?info=ferme#fin`);
   if (limite('message', req.moi.id)) return res.redirect(303, `/messages/${conv.id}?info=trop#fin`);
   await envoyer(conv.id, req.moi.id, contenu);
+  await tracer(req, 'message', `conversation:${conv.id}`);
   noter('message', req.moi.id);
   res.redirect(303, `/messages/${conv.id}#fin`);
+});
+
+app.post('/messages/:id/bloquer', connecte, async (req, res) => {
+  const conv = await maConversation(req);
+  if (!conv) return pasTrouve(req, res);
+  await db.query('INSERT INTO blocages (bloqueur_id, bloque_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.moi.id, conv.autre]);
+  res.redirect(303, `/messages/${conv.id}?info=bloque`);
+});
+
+app.post('/messages/:id/debloquer', connecte, async (req, res) => {
+  const conv = await maConversation(req);
+  if (!conv) return pasTrouve(req, res);
+  await db.query('DELETE FROM blocages WHERE bloqueur_id = $1 AND bloque_id = $2', [req.moi.id, conv.autre]);
+  res.redirect(303, `/messages/${conv.id}?info=debloque`);
+});
+
+// Signaler un membre depuis une conversation : les derniers messages sont copiés pour la modération.
+app.post('/messages/:id/signaler', connecte, async (req, res) => {
+  const conv = await maConversation(req);
+  if (!conv) return pasTrouve(req, res);
+  const motif = parmi(req.form.get('motif'), MOTIFS_MEMBRE.map(([id]) => id));
+  if (!motif) return res.redirect(303, `/messages/${conv.id}`);
+  if (limite('signalement', req.moi.id)) return res.redirect(303, `/messages/${conv.id}?info=trop`);
+  const derniers = await q(`SELECT u.prenom, m.texte, m.cree_le FROM messages m JOIN utilisateurs u ON u.id = m.auteur_id
+    WHERE m.conversation_id = $1 ORDER BY m.id DESC LIMIT 20`, [conv.id]);
+  const extrait = derniers.reverse().map((m) => `${m.prenom} (${m.cree_le.toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}) : ${m.texte}`).join('\n');
+  const { rows } = await db.query(`INSERT INTO signalements (type, cible_id, conversation_id, auteur_id, motif, texte, extrait)
+    VALUES ('membre', $1, $2, $3, $4, $5, $6) ON CONFLICT (conversation_id, auteur_id) WHERE type = 'membre' DO NOTHING RETURNING id`,
+  [conv.autre, conv.id, req.moi.id, motif, champ(req, 'texte', 1000), extrait]);
+  if (rows.length) await tracer(req, 'signalement', `signalement:${rows[0].id}`);
+  noter('signalement', req.moi.id);
+  res.redirect(303, `/messages/${conv.id}?info=signalement-membre`);
 });
 
 app.post('/messages/:id/avis', connecte, async (req, res) => {
   const note = Number(req.form.get('note'));
   if ([1, 2, 3, 4, 5].includes(note)) {
-    await db.query(`INSERT INTO avis (conversation_id, auteur_id, cible_id, note, texte)
+    const avis = await un(`INSERT INTO avis (conversation_id, auteur_id, cible_id, note, texte)
       SELECT c.id, $2, CASE WHEN c.acheteur_id = $2 THEN c.vendeur_id ELSE c.acheteur_id END, $3, $4
       FROM conversations c WHERE c.id = $1 AND $2 IN (c.acheteur_id, c.vendeur_id)
         AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.auteur_id = $2)
         AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.auteur_id <> $2)
-      ON CONFLICT (conversation_id, auteur_id) DO UPDATE SET note = excluded.note, texte = excluded.texte, cree_le = now()`,
-    [req.params.id, req.moi.id, note, champ(req, 'texte', 500)]);
+      ON CONFLICT (conversation_id, auteur_id) DO UPDATE SET note = excluded.note, texte = excluded.texte, cree_le = now()
+      RETURNING id`, [req.params.id, req.moi.id, note, champ(req, 'texte', 500)]);
+    if (avis) await tracer(req, 'avis', `avis:${avis.id}`);
   }
   res.redirect(303, `/messages/${req.params.id}?info=avis`);
 });
@@ -713,7 +838,7 @@ app.get('/etablissements/:uai', async (req, res) => {
   const moi = req.moi;
   const e = await un(`SELECT e.*,
       (SELECT count(*)::int FROM membres_etablissements m WHERE m.uai = e.uai) AS familles,
-      (SELECT count(*)::int FROM annonces a WHERE a.uai = e.uai AND a.statut <> 'terminee') AS en_cours,
+      (SELECT count(*)::int FROM annonces a WHERE a.uai = e.uai AND a.statut <> 'terminee' AND a.masquee_le IS NULL) AS en_cours,
       EXISTS (SELECT 1 FROM membres_etablissements m WHERE m.uai = e.uai AND m.utilisateur_id = $2) AS membre
     FROM etablissements e WHERE e.uai = $1`, [req.params.uai, moi?.id ?? 0]);
   if (!e) return pasTrouve(req, res);
@@ -721,7 +846,7 @@ app.get('/etablissements/:uai', async (req, res) => {
   if (moi) {
     // les annonces d'une école ne se montrent qu'aux membres connectés
     const r = requete();
-    annonces = await q(`SELECT * FROM (${annoncesSql(r, moi)}) a WHERE a.uai = ${r.$(e.uai)} AND a.statut <> 'terminee'
+    annonces = await q(`SELECT * FROM (${annoncesSql(r, moi)}) a WHERE a.uai = ${r.$(e.uai)} AND a.statut <> 'terminee' AND NOT a.cachee
       ORDER BY a.cree_le DESC LIMIT 8`, r.args);
   }
   rendre(req, res, {
@@ -804,6 +929,7 @@ app.post('/compte/inscription', async (req, res) => {
     if (!u) erreurs.email = 'Un compte existe déjà avec cette adresse. Connectez-vous.';
   }
   if (!u) return pageConnexion(req, res, { inscription: true, v: valeurs, erreurs, suite, statut: 400 });
+  await tracer(req, 'inscription', `compte:${u.id}`, u.id);
   await ouvrirSession(req, res, u.id);
   res.redirect(303, suite === '/' ? '/compte?info=bienvenue' : suite);
 });
@@ -815,7 +941,7 @@ app.post('/compte/connexion', async (req, res) => {
   if (limite('connexionIp', ip) || limite('connexionCompte', valeurs.email)) {
     return pageConnexion(req, res, { v: valeurs, suite, statut: 429, erreurs: { general: 'Trop de tentatives. Réessayez dans un quart d’heure.' } });
   }
-  const u = await un('SELECT id, mdp FROM utilisateurs WHERE email = $1', [valeurs.email]);
+  const u = await un('SELECT id, mdp, suspendu_le FROM utilisateurs WHERE email = $1', [valeurs.email]);
   const correct = await verifierMdp(String(req.form.get('mdp') ?? ''), u?.mdp ?? FACTICE);
   if (!u || !correct) {
     // une réussite sur un autre compte ne remet jamais ces compteurs à zéro
@@ -824,6 +950,14 @@ app.post('/compte/connexion', async (req, res) => {
     return pageConnexion(req, res, { v: valeurs, suite, statut: 401, erreurs: { general: 'Adresse e-mail ou mot de passe incorrect.' } });
   }
   compteurs.delete(cleDe('connexionCompte', valeurs.email));
+  if (u.suspendu_le) {
+    // le motif ne se montre qu'à qui connaît le mot de passe
+    const d = await un(`SELECT motif, explication FROM decisions WHERE cible_id = $1 AND action = 'suspendre' ORDER BY cree_le DESC LIMIT 1`, [u.id]);
+    const depuis = u.suspendu_le.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris' });
+    const general = `Votre compte est suspendu depuis le ${depuis}. Motif : ${libelleMotif(d?.motif ?? 'conditions')}. ${d?.explication ?? ''}`
+      + (CONTACT ? ` Pour contester cette décision, écrivez à ${CONTACT}.` : '');
+    return pageConnexion(req, res, { v: valeurs, suite, statut: 403, erreurs: { general } });
+  }
   await ouvrirSession(req, res, u.id);
   res.redirect(303, suite);
 });
@@ -857,8 +991,163 @@ app.post('/compte/supprimer', connecte, async (req, res) => {
     noter('connexionCompte', u.email);
     return pageCompte(req, res, valeurs, { mdpSuppression: 'Mot de passe incorrect.' }, 400);
   }
-  await db.query('DELETE FROM utilisateurs WHERE id = $1', [req.moi.id]);
+  await anonymiser(req.moi.id);
   res.clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/?info=compte-supprime');
+});
+
+// Exécute `travail(client)` dans une transaction : tout ou rien.
+async function transaction(travail) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const resultat = await travail(client);
+    await client.query('COMMIT');
+    return resultat;
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+// Supprimer un compte : ses annonces et ses données personnelles partent ; ses messages restent chez l'autre personne,
+// signés « Membre supprimé ». Le prénom et l'e-mail sont gardés un an à part (données d'identification, LCEN).
+function anonymiser(id) {
+  return transaction(async (client) => {
+    await client.query('INSERT INTO comptes_clos (utilisateur_id, prenom, email) SELECT id, prenom, email FROM utilisateurs WHERE id = $1', [id]);
+    for (const table of ['annonces WHERE vendeur_id', 'sessions WHERE utilisateur_id', 'favoris WHERE utilisateur_id',
+      'alertes WHERE utilisateur_id', 'membres_etablissements WHERE utilisateur_id']) {
+      await client.query(`DELETE FROM ${table} = $1`, [id]);
+    }
+    await client.query('DELETE FROM blocages WHERE $1 IN (bloqueur_id, bloque_id)', [id]);
+    await client.query(`UPDATE utilisateurs SET prenom = 'Membre supprimé', email = NULL, mdp = NULL, ville = NULL, lat = NULL, lon = NULL,
+      moderateur = false, supprime_le = now() WHERE id = $1`, [id]);
+  });
+}
+
+// Droit d'accès et de portabilité (RGPD) : tout ce que le site garde sur soi, en JSON.
+app.get('/compte/export', connecte, async (req, res) => {
+  const id = req.moi.id;
+  const donnees = {
+    exporte_le: new Date(),
+    compte: await un('SELECT prenom, email, ville, cree_le, majeur_declare_le FROM utilisateurs WHERE id = $1', [id]),
+    etablissements: await q(`SELECT e.uai, e.nom, e.commune FROM membres_etablissements m JOIN etablissements e USING (uai)
+      WHERE m.utilisateur_id = $1`, [id]),
+    annonces: (await q(`SELECT id, titre, mode, prix, categorie, niveau, etat, description, ville, remise, statut, uai, cree_le, masquee_le,
+        extract(epoch FROM photo_maj)::bigint AS photo_v FROM annonces WHERE vendeur_id = $1 ORDER BY id`, [id]))
+      .map(({ photo_v, ...a }) => ({ ...a, photo: photo_v ? origine(req) + urlPhoto({ id: a.id, photo_v }) : null })),
+    favoris: await q('SELECT a.id, a.titre FROM favoris f JOIN annonces a ON a.id = f.annonce_id WHERE f.utilisateur_id = $1', [id]),
+    alertes: await q('SELECT texte, recherche FROM alertes WHERE utilisateur_id = $1 ORDER BY id', [id]),
+    conversations: await q(`SELECT coalesce(a.titre, c.titre_annonce) AS annonce, o.prenom AS avec,
+        json_agg(json_build_object('de_moi', m.auteur_id = $1, 'texte', m.texte, 'date', m.cree_le) ORDER BY m.id) AS messages
+      FROM conversations c LEFT JOIN annonces a ON a.id = c.annonce_id
+        JOIN utilisateurs o ON o.id = CASE WHEN c.acheteur_id = $1 THEN c.vendeur_id ELSE c.acheteur_id END
+        JOIN messages m ON m.conversation_id = c.id
+      WHERE $1 IN (c.acheteur_id, c.vendeur_id) GROUP BY c.id, a.titre, o.prenom ORDER BY c.id`, [id]),
+    avis_donnes: await q('SELECT note, texte, cree_le FROM avis WHERE auteur_id = $1 ORDER BY id', [id]),
+    avis_recus: await q('SELECT note, texte, cree_le FROM avis WHERE cible_id = $1 ORDER BY id', [id]),
+    blocages: await q('SELECT u.prenom, b.cree_le FROM blocages b JOIN utilisateurs u ON u.id = b.bloque_id WHERE b.bloqueur_id = $1', [id]),
+    signalements_faits: await q('SELECT type, motif, texte, cree_le, traite_le FROM signalements WHERE auteur_id = $1 ORDER BY id', [id]),
+    decisions_de_moderation: await q('SELECT action, motif, explication, titre, cree_le FROM decisions WHERE cible_id = $1 ORDER BY id', [id]),
+    journal_identification: await q('SELECT operation, objet, host(ip) AS ip, port, cree_le FROM journal_identification WHERE utilisateur_id = $1 ORDER BY id', [id]),
+  };
+  res.attachment('seconde-classe-mes-donnees.json').type('json').send(JSON.stringify(donnees, null, 2));
+});
+
+// ——— Pages légales ———
+
+const LEGAL = { 'mentions-legales': 'Mentions légales', conditions: 'Conditions d’utilisation', confidentialite: 'Politique de confidentialité' };
+app.get(['/mentions-legales', '/conditions', '/confidentialite'], (req, res) => {
+  const page = req.path.slice(1);
+  rendre(req, res, { titre: LEGAL[page], vue: 'legal', props: { page, contact: CONTACT } });
+});
+
+// ——— Modération ———
+
+// Réservée aux modérateurs (npm run moderateur) ; les autres voient une page introuvable.
+const moderation = (req, res, next) => (req.moi?.moderateur ? next() : pasTrouve(req, res));
+
+app.get('/moderation', moderation, async (req, res) => {
+  const journal = req.query.vue === 'journal';
+  let groupes = [], decisions = [];
+  if (!journal) {
+    const sig = await q(`SELECT s.id, s.type, s.motif, s.texte, s.extrait, s.contact, s.cree_le, s.annonce_id, s.cible_id,
+        coalesce(au.prenom, 'Visiteur') AS auteur, ci.prenom AS cible, ci.suspendu_le IS NOT NULL AS cible_suspendue,
+        a.titre AS annonce_titre, a.masquee_le IS NOT NULL AS annonce_masquee
+      FROM signalements s LEFT JOIN utilisateurs au ON au.id = s.auteur_id LEFT JOIN utilisateurs ci ON ci.id = s.cible_id
+        LEFT JOIN annonces a ON a.id = s.annonce_id
+      WHERE s.traite_le IS NULL ORDER BY s.cree_le`);
+    // un groupe par annonce signalée, ou par membre signalé
+    const parCle = new Map();
+    for (const s of sig) {
+      const cle = s.type === 'annonce' && s.annonce_id ? `annonce:${s.annonce_id}` : `membre:${s.cible_id}`;
+      if (!parCle.has(cle)) {
+        parCle.set(cle, {
+          cle, type: cle.split(':')[0], cible: s.cible, cible_suspendue: s.cible_suspendue,
+          annonce: s.annonce_id && cle.startsWith('annonce') ? { id: s.annonce_id, titre: s.annonce_titre, masquee: s.annonce_masquee } : null,
+          signalements: [],
+        });
+      }
+      parCle.get(cle).signalements.push({
+        id: s.id, motif: libelleMotif(s.motif), texte: s.texte, extrait: s.extrait, auteur: s.auteur, contact: s.contact, cree_le: s.cree_le,
+      });
+    }
+    groupes = [...parCle.values()];
+  } else {
+    decisions = await q(`SELECT d.id, d.action, d.motif, d.explication, d.titre, d.cree_le, d.annonce_id, m.prenom AS moderateur, c.prenom AS cible,
+        (d.action = 'masquer' AND a.masquee_le IS NOT NULL) AS annonce_masquee, (d.action = 'suspendre' AND c.suspendu_le IS NOT NULL) AS cible_suspendue
+      FROM decisions d LEFT JOIN utilisateurs m ON m.id = d.moderateur_id LEFT JOIN utilisateurs c ON c.id = d.cible_id
+        LEFT JOIN annonces a ON a.id = d.annonce_id
+      ORDER BY d.cree_le DESC LIMIT 200`);
+    for (const d of decisions) d.motif = libelleMotif(d.motif);
+  }
+  rendre(req, res, {
+    titre: 'Modération', vue: 'moderation',
+    props: { journal, groupes, decisions, motifs: MOTIFS_DECISION, info: info(req) },
+  });
+});
+
+app.post('/moderation/decisions', moderation, async (req, res) => {
+  const [type, id] = String(req.form.get('cle') ?? '').split(':');
+  const n = Number(id);
+  const action = parmi(req.form.get('action'), type === 'annonce' ? ['masquer', 'suspendre', 'classer'] : ['suspendre', 'classer']);
+  if (!action || !['annonce', 'membre'].includes(type) || !Number.isInteger(n)) return res.redirect(303, '/moderation');
+  const motif = parmi(req.form.get('motif'), MOTIFS_DECISION.map(([m]) => m)) ?? 'conditions';
+  const explication = champ(req, 'explication', 2000);
+  if (action !== 'classer' && explication.length < 10) return res.redirect(303, '/moderation?info=explication');
+  const annonce = type === 'annonce' ? await un('SELECT id, vendeur_id, titre FROM annonces WHERE id = $1', [n]) : null;
+  if (type === 'annonce' && !annonce) return pasTrouve(req, res);
+  const cible = annonce?.vendeur_id ?? n;
+  if (cible === req.moi.id) return res.redirect(303, '/moderation?info=soi-meme');
+  await transaction(async (c) => {
+    if (action === 'masquer') await c.query('UPDATE annonces SET masquee_le = now() WHERE id = $1', [annonce.id]);
+    if (action === 'suspendre') {
+      await c.query('UPDATE utilisateurs SET suspendu_le = now() WHERE id = $1 AND supprime_le IS NULL', [cible]);
+      await c.query('DELETE FROM sessions WHERE utilisateur_id = $1', [cible]);
+    }
+    const { rows: [d] } = await c.query(`INSERT INTO decisions (moderateur_id, action, cible_id, annonce_id, titre, motif, explication)
+      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [req.moi.id, action, cible, annonce?.id ?? null, annonce?.titre ?? null, motif, explication]);
+    // la décision clôt tous les signalements en attente du groupe
+    await c.query(`UPDATE signalements SET traite_le = now(), decision_id = $1 WHERE traite_le IS NULL AND `
+      + (annonce ? `type = 'annonce' AND annonce_id = $2` : `cible_id = $2 AND (type = 'membre' OR annonce_id IS NULL)`), [d.id, n]);
+  });
+  res.redirect(303, '/moderation?info=decision');
+});
+
+// Annuler une décision encore en vigueur : l'annonce redevient visible, ou le compte est rétabli.
+app.post('/moderation/decisions/:id/annuler', moderation, async (req, res) => {
+  const d = await un('SELECT id, action, cible_id, annonce_id, titre FROM decisions WHERE id = $1', [req.params.id]);
+  if (!d || !['masquer', 'suspendre'].includes(d.action)) return pasTrouve(req, res);
+  if (d.cible_id === req.moi.id) return res.redirect(303, '/moderation?vue=journal&info=soi-meme');
+  const explication = champ(req, 'explication', 2000) || 'Après un nouvel examen, la décision est annulée.';
+  await transaction(async (c) => {
+    if (d.action === 'masquer') await c.query('UPDATE annonces SET masquee_le = NULL WHERE id = $1', [d.annonce_id]);
+    else await c.query('UPDATE utilisateurs SET suspendu_le = NULL WHERE id = $1', [d.cible_id]);
+    await c.query(`INSERT INTO decisions (moderateur_id, action, cible_id, annonce_id, titre, motif, explication)
+      VALUES ($1, $2, $3, $4, $5, 'conditions', $6)`, [req.moi.id, d.action === 'masquer' ? 'retablir_annonce' : 'retablir_compte', d.cible_id, d.annonce_id, d.titre, explication]);
+  });
+  res.redirect(303, '/moderation?vue=journal&info=decision');
 });
 
 app.use(pasTrouve);
@@ -873,6 +1162,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const serveur = app.listen(port, '127.0.0.1', () => console.log(`Seconde Classe : http://localhost:${port}`));
   serveur.headersTimeout = 15_000;
   serveur.requestTimeout = 60_000;
+  // une fois au démarrage, puis chaque jour
+  const purge = () => purger().catch((e) => console.error('Purge :', e));
+  purge();
+  setInterval(purge, 24 * 60 * MINUTE).unref();
   // Arrêt propre (redémarrage, mise à jour) : on finit les requêtes en cours, puis on ferme la base.
   process.on('SIGTERM', () => {
     serveur.close(() => db.end().then(() => process.exit(0)));

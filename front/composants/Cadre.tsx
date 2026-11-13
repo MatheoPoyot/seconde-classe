@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CircleUser, Gift, MessageCircle, Search } from 'lucide-react';
+import { CircleUser, Gift, MessageCircle, Search, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -48,7 +48,15 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
             <a href="/messages" aria-current={actif('messages')} aria-label={libelleMessages(nonLus)} className={lienEntete}>
               <MessageCircle className="size-5" aria-hidden="true" />Messages<Pastille n={nonLus} />
             </a>
-            <a href="/compte" aria-current={actif('compte')} className={lienEntete}><CircleUser className="size-5" aria-hidden="true" />{moi ? moi.prenom : 'Se connecter'}</a>
+            {moi?.moderateur && (
+              <a href="/moderation" className={lienEntete} aria-label={`Modération${moi.a_moderer ? `, ${moi.a_moderer} signalement${moi.a_moderer > 1 ? 's' : ''} à traiter` : ''}`}>
+                <ShieldCheck className="size-5" aria-hidden="true" /><span className="hidden lg:inline">Modération</span><Pastille n={moi.a_moderer ?? 0} />
+              </a>
+            )}
+            {/* entre 768 et 1024 px, l'icône seule : le prénom ferait déborder l'en-tête */}
+            <a href="/compte" aria-current={actif('compte')} className={lienEntete} aria-label={moi ? `Mon compte (${moi.prenom})` : 'Se connecter'}>
+              <CircleUser className="size-5" aria-hidden="true" /><span className="hidden lg:inline">{moi ? moi.prenom : 'Se connecter'}</span>
+            </a>
             <Button asChild className="ml-2">
               <a href="/donner" aria-current={actif('donner')}><Gift aria-hidden="true" />Donner</a>
             </Button>
@@ -68,6 +76,9 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
             <a href="/" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Chercher</a>
             <a href="/donner" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Donner</a>
             <a href="/compte" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Mon compte</a>
+            <a href="/conditions" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Conditions d’utilisation</a>
+            <a href="/confidentialite" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Confidentialité</a>
+            <a href="/mentions-legales" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Mentions légales</a>
           </nav>
         </div>
       </footer>
