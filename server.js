@@ -8,7 +8,6 @@ import express from 'express';
 import pg from 'pg';
 import qrcode from 'qrcode-generator';
 import sharp from 'sharp';
-import * as v from './vues.js';
 import { article, CATEGORIES, decrire, ETATS, MOTIFS, NIVEAUX, PAR_PAGE, prixTexte, urlPhoto, versRecherche } from './commun.js';
 
 if (!process.env.DATABASE_URL) throw new Error('Définissez DATABASE_URL, par exemple postgres://seconde:motdepasse@localhost/seconde_classe');
@@ -249,7 +248,10 @@ let rendrePage, RESSOURCES;
 try {
   ({ rendrePage } = await import(new URL('serveur/entree-serveur.js', dist)));
   const entree = JSON.parse(readFileSync(new URL('client/.vite/manifest.json', dist), 'utf8'))['front/entree-client.tsx'];
-  RESSOURCES = { js: '/' + entree.file, css: (entree.css ?? []).map((f) => '/' + f) };
+  RESSOURCES = {
+    js: '/' + entree.file, css: (entree.css ?? []).map((f) => '/' + f),
+    polices: (entree.assets ?? []).filter((f) => f.endsWith('.woff2')).map((f) => '/' + f),
+  };
 } catch (cause) {
   throw new Error('Le front n’est pas construit : lancez npm run build.', { cause });
 }
@@ -357,7 +359,7 @@ const pourMoi = (moi) => moi && {
 };
 
 // `props` part aussi en JSON dans la page, lisible par tous : chaque route n'y met que ce que la page montre.
-function rendre(req, res, { titre, courant, vue, props = {}, contenu, statut = 200, partage = {} }) {
+function rendre(req, res, { titre, courant, vue, props = {}, statut = 200, partage = {} }) {
   const apercu = {
     titre: titre ?? 'Seconde Classe',
     description: 'Les familles donnent ou revendent leurs fournitures scolaires près de chez vous. Vos fournitures méritent une seconde rentrée.',
@@ -365,8 +367,6 @@ function rendre(req, res, { titre, courant, vue, props = {}, contenu, statut = 2
     ...partage,
   };
   apercu.image = origine(req) + apercu.image;
-  // shortcut: pages pas encore passées à React, le temps de la refonte
-  if (contenu) return res.status(statut).type('html').send(String(v.page({ titre, moi: req.moi, courant, contenu, apercu })));
   res.status(statut).type('html').send(rendrePage({
     vue, props, titre, apercu, moi: pourMoi(req.moi), courant, maintenant: Date.now(), nonce: res.locals.nonce, ressources: RESSOURCES,
   }));

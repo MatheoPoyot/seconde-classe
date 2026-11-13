@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.js",
     "build": "vite build && vite build --ssr",
-    "dev": "vite build --watch & vite build --ssr --watch & node --watch server.js",
+    "dev": "npm run build && (vite build --watch & vite build --ssr --watch & node --watch server.js)",
     "types": "tsc --noEmit",
     "migrer": "node migrer.js",
     "pretest": "npm run build",

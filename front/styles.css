@@ -74,7 +74,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   html {
     -webkit-text-size-adjust: 100%;
@@ -88,6 +88,11 @@
   summary,
   label:has(input) {
     cursor: pointer;
+  }
+  /* Focus clavier bien visible partout où un composant n'en dessine pas déjà un. */
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
   }
   summary::-webkit-details-marker {
     display: none;

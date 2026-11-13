@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { Bell, Gift, Handshake, Heart, MessageCircle, School, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { CATEGORIES, ETATS, NIVEAUX, PAR_PAGE, pluriel, versRecherche } from '../../commun.js';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -35,11 +35,6 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
     };
     document.addEventListener('change', appliquer);
     return () => document.removeEventListener('change', appliquer);
-  }, []);
-  // Sur téléphone, le panneau des filtres commence replié.
-  const filtres = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    if (filtres.current && matchMedia('(max-width: 767px)').matches) filtres.current.open = false;
   }, []);
 
   const barre = (
@@ -129,12 +124,14 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
       <Info info={info} />
 
       <div className="flex flex-col gap-6 md:flex-row md:items-start">
-        <details ref={filtres} open className="group rounded-2xl border bg-card md:sticky md:top-20 md:w-64 md:shrink-0">
-          <summary className="flex h-12 items-center gap-2 px-4 font-bold md:hidden">
+        {/* Sur téléphone, les filtres se déplient par une case à cocher (CSS seul : rien ne bouge à l'hydratation) ; toujours visibles sur ordinateur. */}
+        <div className="rounded-2xl border bg-card md:sticky md:top-20 md:w-64 md:shrink-0">
+          <input type="checkbox" id="c-voir-filtres" className="peer sr-only md:hidden" aria-controls="filtres" />
+          <label htmlFor="c-voir-filtres" className="flex h-12 items-center gap-2 rounded-2xl px-4 font-bold peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 md:hidden">
             <SlidersHorizontal className="size-5" aria-hidden="true" />
             {`Filtres${nbFiltres ? ` (${nbFiltres})` : ''}`}
-          </summary>
-          <div className="flex flex-col gap-5 border-t p-4 md:border-t-0">
+          </label>
+          <div id="filtres" className="hidden flex-col gap-5 border-t p-4 peer-checked:flex md:flex md:border-t-0">
             <Selecteur label="Trier par" name="tri" form="recherche" defaultValue={p.tri}
               options={[['recent', 'Les plus récentes'], ['prix', 'Prix croissant'], ...(situe ? [['proche', 'Les plus proches'] as const] : [])]} />
             <fieldset className="flex flex-col">
@@ -158,7 +155,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
               <a href="/" className="inline-flex min-h-11 items-center font-bold text-bleu underline-offset-4 hover:underline">Effacer les filtres</a>
             </div>
           </div>
-        </details>
+        </div>
 
         <section aria-label="Annonces" className="flex min-w-0 flex-1 flex-col gap-4">
           {actifs.length > 0 && (
@@ -166,7 +163,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
               {actifs.map(([texte, sans]) => (
                 <li key={texte}>
                   <a href={lien(sans)} aria-label={`Retirer le filtre ${texte}`}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary/10 pr-2 pl-3 text-sm font-bold text-primary hover:bg-primary/15">
+                    className="inline-flex h-11 items-center gap-1.5 rounded-full bg-primary/10 pr-3 pl-4 text-sm font-bold text-primary hover:bg-primary/15 md:h-9 md:pr-2 md:pl-3">
                     {texte}<X className="size-4" aria-hidden="true" />
                   </a>
                 </li>

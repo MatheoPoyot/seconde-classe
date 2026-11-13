@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import pg from 'pg';
 import sharp from 'sharp';
-import { prix } from '../vues.js';
+import { article, prixTexte } from '../commun.js';
 
 test('prix : « À donner », montant à la française, jamais un faux don', () => {
-  assert.match(String(prix('vente', 12)), />12\s€</);
-  assert.match(String(prix('vente', '12.50')), />12,50\s€</);
-  assert.match(String(prix('don', 12)), />À donner</);
-  for (const m of [0, -5, null, '', 'abc', Infinity]) assert.match(String(prix('vente', m)), /Prix à préciser/, String(m));
+  assert.equal(prixTexte('vente', 12), '12\u00a0€');
+  assert.equal(prixTexte('vente', '12.50'), '12,50\u00a0€');
+  assert.equal(prixTexte('vente', 1500), '1\u00a0500\u00a0€', 'mêmes espaces côté serveur et navigateur');
+  assert.equal(prixTexte('don', 12), 'À donner');
+  for (const m of [0, -5, null, '', 'abc', Infinity]) assert.equal(prixTexte('vente', m), 'Prix à préciser', String(m));
 });
 
 const url = process.env.TEST_DATABASE_URL;
@@ -151,6 +152,8 @@ if (!url) {
     assert.doesNotMatch(r.page, /Sortie du collège/);
     assert.match(r.page, /pour voir le lieu de remise/);
     assert.match((await noe(`/annonces/${calc}`)).page, /Sortie du collège/);
+    // les données envoyées au navigateur ne contiennent ni identifiant de membre ni coordonnées
+    for (const chemin of ['/', `/annonces/${calc}`]) assert.doesNotMatch((await noe(chemin)).page, /vendeur_id|auteur_id|"lat"|"lon"|email/, chemin);
 
     // favoris
     r = await noe(`/annonces/${calc}/favori`, form({ retour: '/?q=calc' }));
@@ -291,7 +294,10 @@ if (!url) {
     assert.match((await ali('/?etab=0440022K')).page, /Lycée Jules Verne : 1 annonce</);
     assert.match((await anonyme('/?etab=mes')).lieu, /^\/compte\?suite=/);
     assert.match((await ali(`/annonces/${annonce}`)).page, /Pour les familles du <a[^>]*>Lycée Jules Verne/);
-    assert.doesNotMatch((await anonyme(`/annonces/${annonce}`)).page, /Pour les familles/);
+    // ni dans la page ni dans ses données d'hydratation : l'école d'une annonce reste entre membres
+    r = await anonyme(`/annonces/${annonce}`);
+    assert.doesNotMatch(r.page, /Pour les familles|0440022K|Jules Verne|Devant le lycée/);
+    assert.match(r.page, /<script type="application\/json" id="donnees">/);
 
     // la page de l'établissement : invitation pour les visiteurs, annonces et partage pour les membres
     r = await anonyme('/etablissements/0440022K');
@@ -310,7 +316,6 @@ if (!url) {
     assert.match(r.page, /<svg class="qr /);
     assert.equal((await anonyme('/static/partage.png')).statut, 200);
     assert.match(r.page, /Les familles du Lycée Jules Verne \(Nantes\)/);
-    const { article } = await import('../vues.js');
     assert.deepEqual(['Lycée Jules Verne', 'Ecole élémentaire publique Jules Verne', 'Cité scolaire Victor Hugo', 'Saint-Joseph'].map(article), ['du ', 'de l’', 'de la ', 'de ']);
 
     // quitter un établissement : ses annonces ne s'adressent plus à lui

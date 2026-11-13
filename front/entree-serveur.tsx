@@ -6,7 +6,7 @@ const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"
 const echap = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]);
 
 type Apercu = { titre: string; description: string; image: string };
-type Ressources = { js: string; css: string[] };
+type Ressources = { js: string; css: string[]; polices: string[] };
 
 export function rendrePage({ titre, apercu, ressources, ...donnees }: Donnees & { titre?: string; apercu: Apercu; ressources: Ressources }) {
   const corps = renderToString(<App {...donnees} />);
@@ -27,6 +27,7 @@ export function rendrePage({ titre, apercu, ressources, ...donnees }: Donnees & 
 <meta property="og:description" content="${echap(apercu.description)}">
 <meta property="og:image" content="${echap(apercu.image)}">
 <meta name="twitter:card" content="summary_large_image">
+${ressources.polices.map((href) => `<link rel="preload" href="${href}" as="font" type="font/woff2" crossorigin>`).join('\n')}
 ${ressources.css.map((href) => `<link rel="stylesheet" href="${href}">`).join('\n')}
 <script type="module" src="${ressources.js}"></script>
 </head>
