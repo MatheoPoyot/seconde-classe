@@ -375,5 +375,17 @@ if (!url) {
     assert.equal(sig[0].motif, 'harcelement');
     assert.match(sig[0].extrait, /Max \(.*\) : Toujours libre \?/);
     assert.equal((await anonyme(`/messages/${conv}/signaler`, form({ motif: 'autre' }))).lieu, '/compte?suite=%2F');
+
+    // un visiteur peut signaler une annonce : explication, nom, e-mail et bonne foi exigés (DSA)
+    assert.match((await anonyme(`/annonces/${flute}`)).page, new RegExp(`href="/annonces/${flute}/signaler"`));
+    r = await anonyme(`/annonces/${flute}/signaler`, form({ motif: 'arnaque', texte: 'court' }));
+    assert.equal(r.statut, 400);
+    for (const t of ['Expliquez en quelques mots', 'Indiquez votre nom', 'adresse e-mail valide', 'Cochez cette case']) assert.match(r.page, new RegExp(t));
+    r = await anonyme(`/annonces/${flute}/signaler`, form({ motif: 'arnaque', texte: 'Demande un paiement à l’avance.', nom: 'Paul Martin', email: 'paul@exemple.fr', bonne_foi: 'oui' }));
+    assert.equal(r.lieu, `/annonces/${flute}?info=signalement`);
+    const visiteurSig = (await db.query('SELECT auteur_id, contact, extrait FROM signalements WHERE annonce_id = $1', [flute])).rows[0];
+    assert.deepEqual([visiteurSig.auteur_id, visiteurSig.contact], [null, 'Paul Martin <paul@exemple.fr>']);
+    assert.match(visiteurSig.extrait, /^Flûte à bec/);
+    assert.equal((await eva(`/annonces/${flute}/signaler`, form({ motif: 'arnaque' }))).lieu, `/annonces/${flute}`, 'pas sa propre annonce');
   });
 }

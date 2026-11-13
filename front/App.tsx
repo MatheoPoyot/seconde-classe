@@ -9,6 +9,7 @@ import { Donner, MesAnnonces } from './vues/Donner';
 import { Erreur } from './vues/Erreur';
 import { Affiche, Etablissement } from './vues/Etablissement';
 import { Messages } from './vues/Messages';
+import { Signaler } from './vues/Signaler';
 
 // Chaque vue reçoit ses props (choisies par server.js) et `moi`.
 const VUES: Record<string, ComponentType<any>> = {
@@ -20,6 +21,7 @@ const VUES: Record<string, ComponentType<any>> = {
   donner: Donner,
   mesAnnonces: MesAnnonces,
   messages: Messages,
+  signaler: Signaler,
   erreur: Erreur,
   etablissement: Etablissement,
 };

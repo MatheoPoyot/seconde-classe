@@ -151,15 +151,18 @@ export function Annonce({ a, similaires, info, moi }: { a: Detail; similaires: C
               <li>Ne payez jamais à l’avance.</li>
             </ul>
           </div>
-          {!a.mien && (
+          {!a.mien && !a.cachee && (moi ? (
             <Repli variante="ghost" titre="Signaler cette annonce" description="Nous vérifions chaque signalement."
               declencheur={<><Flag aria-hidden="true" />Signaler cette annonce</>}>
               <form method="post" action={`/annonces/${a.id}/signaler`} className="flex flex-col gap-4">
                 <Selecteur label="Motif" name="motif" options={MOTIFS as [string, string][]} />
+                <Champ label="Précisions (facultatif)" name="texte" id="c-texte-signalement" multiligne rows={3} maxLength={1000} />
                 <Button type="submit" variant="destructive">Envoyer le signalement</Button>
               </form>
             </Repli>
-          )}
+          ) : (
+            <Button asChild variant="ghost" className="w-full"><a href={`/annonces/${a.id}/signaler`}><Flag aria-hidden="true" />Signaler cette annonce</a></Button>
+          ))}
         </aside>
       </div>
 

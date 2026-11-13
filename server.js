@@ -494,15 +494,48 @@ app.post('/annonces/:id/contacter', connecte, async (req, res) => {
   res.redirect(303, `/messages/${id}#fin`);
 });
 
-app.post('/annonces/:id/signaler', connecte, async (req, res) => {
-  const motif = parmi(req.form.get('motif'), MOTIFS.map(([id]) => id));
-  if (motif && limite('signalement', req.moi.id)) return res.redirect(303, `/annonces/${req.params.id}?info=trop`);
-  if (motif) {
-    await db.query(`INSERT INTO signalements (annonce_id, auteur_id, motif)
-      SELECT id, $2, $3 FROM annonces WHERE id = $1 AND vendeur_id <> $2 ON CONFLICT DO NOTHING`, [req.params.id, req.moi.id, motif]);
-    noter('signalement', req.moi.id);
+// Signaler une annonce : ouvert aux visiteurs (LCEN, DSA art. 16). Un visiteur explique le problème, donne son nom
+// et son e-mail, et déclare agir de bonne foi ; un membre choisit un motif, les précisions sont facultatives.
+const annonceSignalable = (req) => un(`SELECT a.id, a.vendeur_id, a.titre, a.description FROM annonces a
+  JOIN utilisateurs v ON v.id = a.vendeur_id WHERE a.id = $1 AND a.masquee_le IS NULL AND v.suspendu_le IS NULL`, [req.params.id]);
+const pageSignaler = (req, res, a, v = {}, erreurs = {}, statut = 200) => rendre(req, res, {
+  titre: 'Signaler une annonce', statut, vue: 'signaler', props: { a: { id: a.id, titre: a.titre }, motifs: MOTIFS, v, erreurs },
+});
+
+app.get('/annonces/:id/signaler', async (req, res) => {
+  const a = await annonceSignalable(req);
+  if (!a) return pasTrouve(req, res);
+  pageSignaler(req, res, a);
+});
+
+app.post('/annonces/:id/signaler', async (req, res) => {
+  const a = await annonceSignalable(req);
+  if (!a) return pasTrouve(req, res);
+  if (a.vendeur_id === req.moi?.id) return res.redirect(303, `/annonces/${a.id}`);
+  const v = { motif: champ(req, 'motif', 20), texte: champ(req, 'texte', 1000), nom: champ(req, 'nom', 80), email: champ(req, 'email').toLowerCase(),
+    bonne_foi: req.form.get('bonne_foi') === 'oui' };
+  const motif = parmi(v.motif, MOTIFS.map(([id]) => id));
+  const qui = req.moi?.id ?? reseau(req.ip);
+  if (limite('signalement', qui)) {
+    if (req.moi) return res.redirect(303, `/annonces/${a.id}?info=trop`);
+    return pageSignaler(req, res, a, v, { general: 'Trop de signalements depuis votre connexion. Réessayez dans une heure.' }, 429);
   }
-  res.redirect(303, `/annonces/${req.params.id}${motif ? '?info=signalement' : ''}`);
+  if (req.moi && !motif) return res.redirect(303, `/annonces/${a.id}`);
+  if (!req.moi) {
+    const e = {};
+    if (!motif) e.motif = 'Choisissez un motif.';
+    if (v.texte.length < 10) e.texte = 'Expliquez en quelques mots pourquoi cette annonce pose problème.';
+    if (!v.nom) e.nom = 'Indiquez votre nom.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) e.email = 'Indiquez une adresse e-mail valide, pour que nous puissions vous répondre.';
+    if (!v.bonne_foi) e.bonne_foi = 'Cochez cette case pour envoyer le signalement.';
+    if (Object.keys(e).length) return pageSignaler(req, res, a, v, e, 400);
+  }
+  const { rows } = await db.query(`INSERT INTO signalements (type, annonce_id, cible_id, auteur_id, motif, texte, contact, extrait)
+    VALUES ('annonce', $1, $2, $3, $4, $5, $6, $7) ON CONFLICT (annonce_id, auteur_id) DO NOTHING RETURNING id`,
+  [a.id, a.vendeur_id, req.moi?.id ?? null, motif, v.texte, req.moi ? null : `${v.nom} <${v.email}>`, `${a.titre}\n\n${a.description}`]);
+  if (rows.length) await tracer(req, 'signalement', `signalement:${rows[0].id}`);
+  noter('signalement', qui);
+  res.redirect(303, `/annonces/${a.id}?info=signalement`);
 });
 
 app.post('/annonces/:id/statut', connecte, async (req, res) => {
