@@ -2,11 +2,13 @@ import type { ComponentType } from 'react';
 import { Cadre, type Courant } from './composants/Cadre';
 import { Horloge } from './horloge';
 import type { Moi } from './types';
+import { Annonce } from './vues/Annonce';
 import { Chercher } from './vues/Chercher';
 import { Erreur } from './vues/Erreur';
 
 // Chaque vue reçoit ses props (choisies par server.js) et `moi`.
 const VUES: Record<string, ComponentType<any>> = {
+  annonce: Annonce,
   chercher: Chercher,
   erreur: Erreur,
 };

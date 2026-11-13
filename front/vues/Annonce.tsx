@@ -1,0 +1,172 @@
+import { Flag, Heart, MapPin, MessageCircle, Pencil, School, Send, ShieldCheck, Star } from 'lucide-react';
+import { article, CATEGORIES, MOTIFS, urlPhoto } from '../../commun.js';
+import { Badge } from '@/components/ui/badge';
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
+import { Button } from '@/components/ui/button';
+import { Page } from '../composants/Cadre';
+import { distance, GrilleAnnonces } from '../composants/CarteAnnonce';
+import { Champ, Selecteur } from '../composants/Champ';
+import { IconeCategorie } from '../composants/IconeCategorie';
+import { Info } from '../composants/Info';
+import { Prix } from '../composants/Prix';
+import { Repli } from '../composants/Repli';
+import { useQuand } from '../horloge';
+import type { Carte, Info as InfoT, Moi } from '../types';
+
+type Detail = Carte & {
+  description: string;
+  vendeur_prenom: string;
+  vendeur_depuis: number;
+  vendeur_note: string | null;
+  vendeur_avis: number;
+  conv_id: number | null;
+  // seulement pour les membres connectés
+  remise?: string;
+  uai?: string | null;
+  etab_nom?: string | null;
+  etab_commune?: string | null;
+};
+
+export function Annonce({ a, similaires, info, moi }: { a: Detail; similaires: Carte[]; info?: InfoT; moi: Moi | null }) {
+  const quand = useQuand();
+  const terminee = a.statut === 'terminee';
+  const categorie = CATEGORIES.find((c) => c.id === a.categorie);
+  const note = a.vendeur_avis ? `${Number(a.vendeur_note).toLocaleString('fr-FR')} sur 5 · ${a.vendeur_avis} avis` : 'Pas encore d’avis';
+  const connexion = `/compte?suite=${encodeURIComponent(`/annonces/${a.id}`)}`;
+
+  const contact = a.conv_id ? (
+    <Button asChild size="lg" className="w-full"><a href={`/messages/${a.conv_id}`}><MessageCircle aria-hidden="true" />{`Voir la conversation avec ${a.vendeur_prenom}`}</a></Button>
+  ) : !moi ? (
+    <Button asChild size="lg" className="w-full"><a href={connexion}><MessageCircle aria-hidden="true" />{`Contacter ${a.vendeur_prenom}`}</a></Button>
+  ) : (
+    <Repli variante="default" titre={`Écrire à ${a.vendeur_prenom}`} description="Convenez d’un lieu public et d’un moment pour la remise."
+      declencheur={<><MessageCircle aria-hidden="true" />{`Contacter ${a.vendeur_prenom}`}</>}>
+      <form method="post" action={`/annonces/${a.id}/contacter`} className="flex flex-col gap-4">
+        <Champ label="Votre message" name="texte" multiligne rows={4} maxLength={2000} defaultValue="Bonjour, cet objet est-il toujours disponible ?" />
+        <Button type="submit"><Send aria-hidden="true" />Envoyer</Button>
+      </form>
+    </Repli>
+  );
+
+  return (
+    <Page className="gap-5">
+      <Breadcrumb>
+        <BreadcrumbList className="text-base">
+          <BreadcrumbItem><BreadcrumbLink href="/">Annonces</BreadcrumbLink></BreadcrumbItem>
+          <BreadcrumbSeparator />
+          {categorie && (
+            <>
+              <BreadcrumbItem><BreadcrumbLink href={`/?cat=${categorie.id}`}>{categorie.nom}</BreadcrumbLink></BreadcrumbItem>
+              <BreadcrumbSeparator className="hidden sm:block" />
+            </>
+          )}
+          <BreadcrumbItem className="hidden min-w-0 sm:inline-flex"><BreadcrumbPage className="truncate">{a.titre}</BreadcrumbPage></BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+      <Info info={info} />
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-8">
+        <div className="relative aspect-[4/3] overflow-hidden rounded-2xl border bg-muted">
+          {a.photo_v ? (
+            <img src={urlPhoto(a)} alt={a.titre} width={1600} height={1200} className="size-full object-contain" />
+          ) : (
+            <div className="papier-regle flex size-full items-center justify-center text-muted-foreground/60">
+              <IconeCategorie id={a.categorie} className="size-32" strokeWidth={1} />
+            </div>
+          )}
+        </div>
+
+        <section aria-labelledby="titre-annonce" className="flex flex-col gap-4 self-start rounded-2xl border bg-card p-5">
+          <div className="flex flex-wrap gap-2">
+            <Badge variant="outline">{a.niveau}</Badge>
+            <Badge variant="outline">{a.etat}</Badge>
+            {a.statut === 'reservee' && <Badge>Réservé</Badge>}
+            {terminee && <Badge>{a.mode === 'don' ? 'Donné' : 'Vendu'}</Badge>}
+          </div>
+          <h1 id="titre-annonce" className="text-2xl leading-tight font-bold">{a.titre}</h1>
+          <Prix mode={a.mode} prix={a.prix} grand />
+          <p className="flex items-start gap-1.5 text-muted-foreground">
+            <MapPin className="mt-1 size-4 shrink-0" aria-hidden="true" />
+            {[a.ville, distance(a.km), quand(a.cree_le)].filter(Boolean).join(' · ')}
+          </p>
+          {moi && a.etab_nom && (
+            <p className="flex items-start gap-1.5">
+              <School className="mt-1 size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span>{`Pour les familles ${article(a.etab_nom)}`}<a href={`/etablissements/${a.uai}`} className="font-bold text-bleu underline-offset-4 hover:underline">{a.etab_nom}</a>{` (${a.etab_commune})`}</span>
+            </p>
+          )}
+          <div className="flex flex-col gap-3 pt-1">
+            {a.mien ? (
+              <Button asChild size="lg" className="w-full"><a href={`/donner?modifier=${a.id}`}><Pencil aria-hidden="true" />Modifier l’annonce</a></Button>
+            ) : !terminee && (
+              <>
+                {contact}
+                <form method="post" action={`/annonces/${a.id}/favori`}>
+                  <input type="hidden" name="retour" value={`/annonces/${a.id}`} />
+                  <Button type="submit" variant="outline" size="lg" className="w-full" aria-pressed={a.favori}>
+                    <Heart className={a.favori ? 'fill-destructive text-destructive' : undefined} aria-hidden="true" />
+                    {a.favori ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+                  </Button>
+                </form>
+              </>
+            )}
+          </div>
+        </section>
+
+        <div className="flex flex-col gap-6">
+          <section aria-labelledby="description" className="flex flex-col gap-2">
+            <h2 id="description" className="text-xl font-bold">Description</h2>
+            <p className="whitespace-pre-line">{a.description}</p>
+          </section>
+          <section aria-labelledby="remise" className="flex flex-col gap-2">
+            <h2 id="remise" className="text-xl font-bold">Remise</h2>
+            {moi ? (
+              <p className="flex items-start gap-1.5 whitespace-pre-line"><MapPin className="mt-1 size-4 shrink-0 text-primary" aria-hidden="true" />{a.remise}</p>
+            ) : (
+              <p><a href={connexion} className="font-bold text-bleu underline-offset-4 hover:underline">Connectez-vous</a> pour voir le lieu de remise.</p>
+            )}
+          </section>
+        </div>
+
+        <aside className="flex flex-col gap-4" aria-label="Le vendeur et la sécurité">
+          <div className="flex items-center gap-3 rounded-2xl border bg-card p-4">
+            <span aria-hidden="true" className="grid size-12 shrink-0 place-items-center rounded-full bg-primary text-lg font-bold text-primary-foreground">
+              {a.vendeur_prenom.slice(0, 1).toUpperCase()}
+            </span>
+            <div>
+              <h2 className="font-bold">{a.vendeur_prenom}</h2>
+              <p className="flex items-center gap-1 text-sm text-muted-foreground">
+                {a.vendeur_avis > 0 && <Star className="size-4 fill-surligneur text-foreground" aria-hidden="true" />}
+                {`${note} · membre depuis ${a.vendeur_depuis}`}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-2 rounded-2xl border border-primary/25 bg-primary/5 p-4">
+            <h2 className="flex items-center gap-2 font-bold text-primary"><ShieldCheck className="size-5" aria-hidden="true" />Pour une remise en toute sécurité</h2>
+            <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+              <li>Retrouvez-vous dans un lieu public, comme la sortie de l’école.</li>
+              <li>Ne donnez ni votre adresse ni votre numéro de téléphone.</li>
+              <li>Ne payez jamais à l’avance.</li>
+            </ul>
+          </div>
+          {!a.mien && (
+            <Repli variante="ghost" titre="Signaler cette annonce" description="Nous vérifions chaque signalement."
+              declencheur={<><Flag aria-hidden="true" />Signaler cette annonce</>}>
+              <form method="post" action={`/annonces/${a.id}/signaler`} className="flex flex-col gap-4">
+                <Selecteur label="Motif" name="motif" options={MOTIFS as [string, string][]} />
+                <Button type="submit" variant="destructive">Envoyer le signalement</Button>
+              </form>
+            </Repli>
+          )}
+        </aside>
+      </div>
+
+      {similaires.length > 0 && (
+        <section aria-labelledby="similaires" className="flex flex-col gap-4 pt-4">
+          <h2 id="similaires" className="text-xl font-bold">Dans la même catégorie</h2>
+          <GrilleAnnonces annonces={similaires} retour={`/annonces/${a.id}`} connecte={Boolean(moi)} />
+        </section>
+      )}
+    </Page>
+  );
+}

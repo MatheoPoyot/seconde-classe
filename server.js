@@ -410,8 +410,15 @@ app.get('/annonces/:id', async (req, res) => {
   const r2 = requete();
   const similaires = await q(`SELECT * FROM (${annoncesSql(r2, moi)}) a WHERE a.categorie = ${r2.$(a.categorie)}
     AND a.id <> ${r2.$(a.id)} AND a.statut <> 'terminee' ORDER BY a.cree_le DESC LIMIT 4`, r2.args);
+  const detail = {
+    ...pourCarte(a, moi), description: a.description, conv_id: a.conv_id,
+    vendeur_prenom: a.vendeur_prenom, vendeur_depuis: a.vendeur_depuis, vendeur_note: a.vendeur_note, vendeur_avis: a.vendeur_avis,
+    // le lieu de remise et l'école ne vont qu'aux membres connectés
+    ...(moi && { remise: a.remise, uai: a.uai, etab_nom: a.etab_nom, etab_commune: a.etab_commune }),
+  };
   rendre(req, res, {
-    titre: a.titre, courant: 'chercher', contenu: v.annonce({ a, moi, similaires, info: info(req) }),
+    titre: a.titre, courant: 'chercher', vue: 'annonce',
+    props: { a: detail, similaires: similaires.map((s) => pourCarte(s, moi)), info: info(req) },
     // l'aperçu d'un lien partagé ne montre ni l'école ni le lieu de remise
     partage: {
       description: `${prixTexte(a.mode, a.prix)} · ${a.ville}. ${a.description.slice(0, 150)}`,
