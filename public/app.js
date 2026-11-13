@@ -31,3 +31,22 @@ photo?.addEventListener('change', async () => {
     // navigateur trop ancien : la photo d'origine part telle quelle, le serveur la vérifie
   }
 });
+
+// Partager une page d'établissement : menu de partage du téléphone, ou copie du lien.
+for (const bouton of document.querySelectorAll('[data-partager]')) {
+  if (!navigator.share) continue;
+  bouton.hidden = false;
+  bouton.addEventListener('click', () => navigator.share({ text: bouton.dataset.partager }).catch(() => {}));
+}
+for (const bouton of document.querySelectorAll('[data-copier]')) {
+  if (!navigator.clipboard) continue;
+  bouton.hidden = false;
+  bouton.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(bouton.dataset.copier);
+    bouton.textContent = 'Lien copié';
+  });
+}
+for (const bouton of document.querySelectorAll('[data-imprimer]')) {
+  bouton.hidden = false;
+  bouton.addEventListener('click', () => print());
+}

@@ -8,8 +8,9 @@ Design : la maquette et le design system « Seconde Classe » (polices, couleurs
 - **Donner** : dépôt avec vérification de chaque champ, une photo (réencodée par le serveur : réduite, sans métadonnées ni position GPS), modification, réserver, marquer comme donné ou vendu, supprimer.
 - **Messages** : une conversation par annonce et par acheteur, messages non lus, avis après un échange.
 - **Compte** : inscription réservée aux adultes, connexion, ville, alertes avec leurs nouvelles annonces, avis reçus, suppression du compte (mot de passe redemandé).
+- **Établissements** : chacun choisit jusqu'à trois écoles, collèges ou lycées dans l'annuaire officiel de l'Éducation nationale. Une annonce peut s'adresser aux familles d'une école ; le filtre « Mes établissements » les retrouve. Chaque établissement a sa page, visible des membres connectés, avec un lien à partager (WhatsApp, partage du téléphone) et une affiche à imprimer avec QR code. Les visiteurs y voient une invitation à s'inscrire.
 
-Node.js 24.7 ou plus et PostgreSQL. Trois dépendances : `express`, `pg` et `sharp` (photos). Le site marche sans JavaScript ; `public/app.js` ne fait qu'améliorer.
+Node.js 24.7 ou plus et PostgreSQL. Quatre dépendances : `express`, `pg`, `sharp` (photos) et `qrcode-generator` (affiches). Le site marche sans JavaScript ; `public/app.js` ne fait qu'améliorer.
 
 ## Lancer en local
 
@@ -58,5 +59,6 @@ Tout est dans [deploy/README.md](deploy/README.md) : Nginx avec HTTPS et limites
 - **Pages légales** : mentions légales, conditions d'utilisation et politique de confidentialité à écrire, obligatoires en France.
 - **Suppression de compte** : elle efface encore les conversations des deux côtés ; il faudra anonymiser à la place (obligations d'un hébergeur de contenus).
 - Une seule photo par annonce ; les messages ne s'actualisent pas sans recharger la page.
+- Les établissements viennent de l'annuaire ouvert data.education.gouv.fr. S'il ne répond pas, on ne peut pas en ajouter de nouveau ; ceux déjà choisis restent. La distance se calcule depuis la ville du membre, pas encore depuis son école.
 - La ville est vérifiée par le service public geo.api.gouv.fr. S'il ne répond pas, l'annonce est quand même publiée, mais sans distance.
 - Les limites de débit sont gardées en mémoire : elles repartent de zéro quand le site redémarre.

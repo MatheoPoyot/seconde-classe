@@ -22,6 +22,24 @@ if (!url) {
   await c.query('DROP SCHEMA IF EXISTS migrations CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public');
   await c.end();
   process.env.DATABASE_URL = url;
+  // Faux annuaire de l'Éducation nationale : le test ne dépend pas d'un service extérieur.
+  const { createServer } = await import('node:http');
+  const ecole = (uai, nom, type, commune) => ({ identifiant_de_l_etablissement: uai, nom_etablissement: nom, type_etablissement: type, nom_commune: commune, latitude: 47.2, longitude: -1.55 });
+  const ECOLES = [ecole('0440022K', 'Lycée Jules Verne', 'Lycée', 'Nantes'), ecole('0440001A', 'Collège Anne de Bretagne', 'Collège', 'Nantes'),
+    ecole('0440002B', 'École Sainte-Anne', 'Ecole', 'Nantes'), ecole('0440003C', 'Collège Victor Hugo', 'Collège', 'Nantes')];
+  const sansAccent = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const annuaire = createServer((req, res) => {
+    const where = new URL(req.url, 'http://x').searchParams.get('where') ?? '';
+    const uai = where.match(/identifiant_de_l_etablissement="(\w+)"/)?.[1];
+    const nom = where.match(/search\(nom_etablissement, "([^"]*)"\)/)?.[1];
+    if (nom === 'panne') { res.statusCode = 500; return res.end(); }
+    const results = ECOLES.filter((e) => (uai ? e.identifiant_de_l_etablissement === uai : sansAccent(e.nom_etablissement).includes(sansAccent(nom ?? '-'))));
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ total_count: results.length, results }));
+  }).listen(0, '127.0.0.1');
+  await new Promise((ok) => annuaire.once('listening', ok));
+  process.env.ANNUAIRE_URL = `http://127.0.0.1:${annuaire.address().port}/records`;
+  after(() => annuaire.close());
   const { app, db, reseau } = await import('../server.js');
   const { migrer } = await import('../migrer.js');
   await migrer(db);
@@ -45,7 +63,7 @@ if (!url) {
 
   test('migrations : rejouées sans effet', async () => {
     await migrer(db);
-    assert.equal(await compter('migrations.jouees'), 2);
+    assert.equal(await compter('migrations.jouees'), 3);
   });
 
   test('une adresse IPv6 compte pour tout son /64', () => {
@@ -225,5 +243,76 @@ if (!url) {
     assert.equal(r.lieu, '/?info=compte-supprime');
     assert.equal(await compter('annonces'), 0);
     assert.equal(await compter('conversations'), 0);
+  });
+
+  test('établissements et bouche-à-oreille', async () => {
+    const zoe = visiteur(), ali = visiteur(), sam = visiteur(), anonyme = visiteur();
+    await inscrire(zoe, 'Zoé', 'zoe@exemple.fr', 'motdepasse5');
+    await inscrire(ali, 'Ali', 'ali@exemple.fr', 'motdepasse6');
+    await inscrire(sam, 'Sam', 'sam@exemple.fr', 'motdepasse7');
+
+    // chercher son établissement dans l'annuaire, puis l'ajouter
+    let r = await zoe('/compte?etab_nom=jules+verne&etab_ville=Nantes');
+    assert.match(r.page, /Lycée Jules Verne/);
+    assert.match(r.page, /etablissements\/0440022K\/rejoindre/);
+    assert.match((await zoe('/compte?etab_nom=panne')).page, /ne répond pas/);
+    r = await zoe('/etablissements/0440022K/rejoindre', form({ retour: '/compte' }));
+    assert.equal(r.lieu, '/compte?info=rejoint');
+    await ali('/etablissements/0440022K/rejoindre', form({}));
+    assert.match((await zoe('/compte')).page, /Lycée Jules Verne \(Nantes\)/);
+    // trois établissements au plus, et jamais un code inventé
+    for (const uai of ['0440001A', '0440002B']) await zoe(`/etablissements/${uai}/rejoindre`, form({}));
+    r = await zoe('/etablissements/0440003C/rejoindre', form({ retour: '/compte' }));
+    assert.equal(r.lieu, '/compte?info=trop-etablissements');
+    assert.equal((await sam('/etablissements/9999999Z/rejoindre', form({}))).statut, 404);
+    assert.equal((await sam('/etablissements/pas-un-uai')).statut, 404);
+
+    // au dépôt, l'annonce s'adresse à un établissement que l'on suit, jamais à un autre
+    r = await zoe('/donner');
+    assert.match(r.page, /Pour les familles de/);
+    const depot = { mode: 'don', titre: 'Calculatrice graphique', categorie: 'calculatrices', niveau: 'Lycée', etat: 'Bon état',
+      description: 'Avec sa housse.', ville: 'Nantes', remise: 'Devant le lycée' };
+    r = await sam('/donner', form({ ...depot, uai: '0440022K' }));
+    assert.match(r.page, /un des établissements que vous suivez/);
+    r = await zoe('/donner', form({ ...depot, uai: '0440022K' }));
+    assert.equal(r.lieu, '/donner/mes?info=publiee');
+    await zoe('/donner', form({ ...depot, titre: 'Règle de 30 cm', uai: '' }));
+    const annonce = (await db.query(`SELECT id FROM annonces WHERE titre = 'Calculatrice graphique'`)).rows[0].id;
+    assert.equal((await db.query('SELECT uai FROM annonces WHERE id = $1', [annonce])).rows[0].uai, '0440022K');
+
+    // filtre « Mes établissements », réservé aux membres connectés
+    r = await ali('/?etab=mes');
+    assert.match(r.page, /Mes établissements : 1 annonce</);
+    assert.match(r.page, /Calculatrice graphique/);
+    assert.doesNotMatch(r.page, /Règle de 30 cm/);
+    assert.match((await ali('/?etab=0440022K')).page, /Lycée Jules Verne : 1 annonce</);
+    assert.match((await anonyme('/?etab=mes')).lieu, /^\/compte\?suite=/);
+    assert.match((await ali(`/annonces/${annonce}`)).page, /Pour les familles du <a[^>]*>Lycée Jules Verne/);
+    assert.doesNotMatch((await anonyme(`/annonces/${annonce}`)).page, /Pour les familles/);
+
+    // la page de l'établissement : invitation pour les visiteurs, annonces et partage pour les membres
+    r = await anonyme('/etablissements/0440022K');
+    assert.equal(r.statut, 200);
+    assert.match(r.page, /2 familles inscrites/);
+    assert.match(r.page, /Créer un compte/);
+    assert.doesNotMatch(r.page, /Calculatrice graphique/);
+    assert.match(r.page, /property="og:title" content="Les familles du Lycée Jules Verne sur Seconde Classe"/);
+    assert.match(r.page, /property="og:image" content="http:\/\/127\.0\.0\.1:\d+\/static\/partage\.png"/);
+    r = await ali('/etablissements/0440022K');
+    assert.match(r.page, /Calculatrice graphique/);
+    assert.match(r.page, /Inviter d’autres familles/);
+    assert.match(r.page, /wa\.me/);
+    assert.match((await sam('/etablissements/0440022K')).page, /Ajouter à mes établissements/);
+    r = await anonyme('/etablissements/0440022K/affiche');
+    assert.match(r.page, /<svg class="qr"/);
+    assert.equal((await anonyme('/static/partage.png')).statut, 200);
+    assert.match(r.page, /Les familles du Lycée Jules Verne \(Nantes\)/);
+    const { article } = await import('../vues.js');
+    assert.deepEqual(['Lycée Jules Verne', 'Ecole élémentaire publique Jules Verne', 'Cité scolaire Victor Hugo', 'Saint-Joseph'].map(article), ['du ', 'de l’', 'de la ', 'de ']);
+
+    // quitter un établissement : ses annonces ne s'adressent plus à lui
+    await zoe('/etablissements/0440022K/quitter', form({}));
+    assert.equal((await db.query('SELECT uai FROM annonces WHERE id = $1', [annonce])).rows[0].uai, null);
+    assert.match((await ali('/?etab=mes')).page, /Mes établissements : 0 annonce</);
   });
 }
