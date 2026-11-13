@@ -49,6 +49,10 @@ const INFOS = new Map(Object.entries({
   signalement: ['Merci. Nous allons vérifier cette annonce.'],
   avis: ['Merci, votre avis est publié.'],
   profil: ['Votre profil est enregistré.'],
+  'mdp-change': ['Votre mot de passe est changé. Vos autres appareils sont déconnectés.'],
+  'email-envoye': ['Un lien de confirmation est parti vers la nouvelle adresse : elle remplacera l’ancienne une fois confirmée.'],
+  'email-change': ['Votre adresse e-mail est changée.'],
+  'deconnecte-partout': ['Vous êtes déconnecté de tous vos appareils.'],
   bienvenue: ['Votre compte est activé. Indiquez votre ville et l’établissement de vos enfants pour voir les annonces qui vous concernent.'],
   'compte-supprime': ['Votre compte est supprimé.'],
   rejoint: ['Établissement ajouté. Vous voyez maintenant les annonces de ses familles.'],
@@ -1006,6 +1010,7 @@ async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrou
   const moi = req.moi;
   const etablissements = await mesEtablissements(moi.id);
   const { n: nbAlertes } = await un('SELECT count(*)::int AS n FROM alertes WHERE utilisateur_id = $1', [moi.id]);
+  const { email, courriel_messages, courriel_alertes } = await un('SELECT email, courriel_messages, courriel_alertes FROM utilisateurs WHERE id = $1', [moi.id]);
   const avis = await q(`SELECT a.note, a.texte, u.prenom AS auteur FROM avis a JOIN utilisateurs u ON u.id = a.auteur_id
     WHERE a.cible_id = $1 ORDER BY a.cree_le DESC LIMIT 50`, [moi.id]);
   const { recherche, trouves } = annuaireTrouve;
@@ -1015,6 +1020,8 @@ async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrou
       v: valeurs, erreurs, avis, info: info(req), etablissements, recherche,
       alertes: { nb: nbAlertes, nouveautes: moi.nouveautes },
       trouves,
+      // son adresse et ses préférences d'e-mails : visibles de lui seul, sur sa propre page
+      email, courriels: { messages: courriel_messages, alertes: courriel_alertes },
     },
   });
 }
@@ -1247,6 +1254,146 @@ app.post('/compte/profil', connecte, async (req, res) => {
   await db.query('UPDATE utilisateurs SET prenom = $1, ville = $2, lat = $3, lon = $4 WHERE id = $5',
     [valeurs.prenom, lieu?.nom ?? (valeurs.ville || null), lieu?.lat ?? null, lieu?.lon ?? null, req.moi.id]);
   res.redirect(303, '/compte?info=profil');
+});
+
+// ——— Mot de passe et adresse ———
+
+const pageLien = (req, res, titre, props, statut = 200) => rendre(req, res, { titre, courant: 'compte', statut, vue: 'liens', props });
+const masquer = (email) => email.replace(/^(.).*(@.*)$/, '$1***$2');
+const mdpValide = (mdp) => mdp.length >= 8 && mdp.length <= 200;
+
+// Nouveau mot de passe : les autres appareils sont déconnectés (sauf la session `garder`), les liens « mot de passe oublié »
+// encore valables sont annulés, et un e-mail prévient le titulaire.
+async function changerMotDePasse(id, mdp, garder = null) {
+  const u = await un('UPDATE utilisateurs SET mdp = $2 WHERE id = $1 RETURNING prenom, email', [id, await hacherMdp(mdp)]);
+  await db.query('DELETE FROM sessions WHERE utilisateur_id = $1 AND jeton IS DISTINCT FROM $2', [id, garder]);
+  await db.query(`UPDATE jetons SET utilise_le = now() WHERE utilisateur_id = $1 AND usage = 'mdp' AND utilise_le IS NULL`, [id]);
+  await envoyerCourriel({
+    a: u.email, sujet: 'Votre mot de passe a été changé', titre: `Bonjour ${u.prenom},`,
+    lignes: ['Le mot de passe de votre compte Seconde Classe vient d’être changé, et vos autres appareils ont été déconnectés.'],
+    fin: [`Ce n’était pas vous ? Choisissez tout de suite un nouveau mot de passe : ${SITE_URL}/compte/oubli${CONTACT ? ` (et prévenez-nous : ${CONTACT})` : ''}.`],
+  });
+}
+
+app.get('/compte/oubli', (req, res) => pageLien(req, res, 'Mot de passe oublié', { mode: 'oubli' }));
+
+// Toujours la même réponse : on ne devine pas qui est inscrit.
+app.post('/compte/oubli', async (req, res) => {
+  const email = champ(req, 'email').toLowerCase();
+  const ip = reseau(req.ip);
+  if (!limite('renvoi', ip)) {
+    noter('renvoi', ip);
+    const u = await un('SELECT id, prenom, email FROM utilisateurs WHERE email = $1', [email]);
+    if (u && !limite('courrielCompte', email)) {
+      noter('courrielCompte', email);
+      const jeton = await creerJeton(u.id, 'mdp');
+      await envoyerCourriel({
+        a: u.email, sujet: 'Choisir un nouveau mot de passe', titre: `Bonjour ${u.prenom},`,
+        lignes: ['Vous avez demandé à choisir un nouveau mot de passe pour Seconde Classe. Ce lien est valable une heure.'],
+        bouton: { texte: 'Choisir un nouveau mot de passe', lien: `${SITE_URL}/compte/nouveau-mot-de-passe?jeton=${jeton}` },
+        fin: ['Vous n’avez rien demandé ? Ignorez cet e-mail : votre mot de passe ne change pas.'],
+      });
+    }
+  }
+  pageLien(req, res, 'Mot de passe oublié', { mode: 'oubli', envoye: true, email });
+});
+
+app.get('/compte/nouveau-mot-de-passe', async (req, res) => {
+  const valable = Boolean(await lireJeton(req.query.jeton, 'mdp'));
+  pageLien(req, res, 'Nouveau mot de passe', { mode: 'nouveauMdp', jeton: valable ? req.query.jeton : null });
+});
+
+app.post('/compte/nouveau-mot-de-passe', async (req, res) => {
+  const jeton = String(req.form.get('jeton') ?? '');
+  const mdp = String(req.form.get('mdp') ?? '');
+  if (!mdpValide(mdp)) {
+    const valable = Boolean(await lireJeton(jeton, 'mdp'));
+    return pageLien(req, res, 'Nouveau mot de passe',
+      { mode: 'nouveauMdp', jeton: valable ? jeton : null, erreurs: { mdp: 'Indiquez un mot de passe de 8 à 200 caractères.' } }, 400);
+  }
+  const j = await consommerJeton(jeton, 'mdp');
+  if (!j) return pageLien(req, res, 'Nouveau mot de passe', { mode: 'nouveauMdp', jeton: null }, 400);
+  await changerMotDePasse(j.utilisateur_id, mdp);
+  // ouvrir le lien prouve qu'on possède l'adresse
+  const u = await un('UPDATE utilisateurs SET email_verifie_le = coalesce(email_verifie_le, now()) WHERE id = $1 RETURNING suspendu_le', [j.utilisateur_id]);
+  if (!u.suspendu_le) await ouvrirSession(req, res, j.utilisateur_id);
+  res.redirect(303, '/compte?info=mdp-change');
+});
+
+// Depuis Mon compte : l'ancien mot de passe est exigé (même compteur d'essais que la connexion).
+async function verifierMdpActuel(req, res, champMdp, cleErreur) {
+  const u = await un('SELECT email, mdp, prenom FROM utilisateurs WHERE id = $1', [req.moi.id]);
+  const valeurs = { prenom: req.moi.prenom, ville: req.moi.ville ?? '' };
+  if (limite('connexionCompte', u.email)) {
+    await pageCompte(req, res, valeurs, { [cleErreur]: 'Trop de tentatives. Réessayez dans un quart d’heure.' }, 429);
+    return null;
+  }
+  if (!(await verifierMdp(String(req.form.get(champMdp) ?? ''), u.mdp))) {
+    noter('connexionCompte', u.email);
+    await pageCompte(req, res, valeurs, { [cleErreur]: 'Mot de passe incorrect.' }, 400);
+    return null;
+  }
+  return { ...u, valeurs };
+}
+
+app.post('/compte/mot-de-passe', connecte, async (req, res) => {
+  const u = await verifierMdpActuel(req, res, 'actuel', 'mdpActuel');
+  if (!u) return;
+  const nouveau = String(req.form.get('nouveau') ?? '');
+  if (!mdpValide(nouveau)) return pageCompte(req, res, u.valeurs, { mdpNouveau: 'Indiquez un mot de passe de 8 à 200 caractères.' }, 400);
+  await changerMotDePasse(req.moi.id, nouveau, sha(jetonDe(req)));
+  res.redirect(303, '/compte?info=mdp-change#securite');
+});
+
+// Changer d'adresse : un lien part vers la nouvelle (elle ne remplace l'ancienne qu'au clic), un avertissement vers l'ancienne.
+app.post('/compte/email', connecte, async (req, res) => {
+  const u = await verifierMdpActuel(req, res, 'mdp', 'mdpEmail');
+  if (!u) return;
+  const nouvelle = champ(req, 'email').toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nouvelle)) return pageCompte(req, res, u.valeurs, { emailNouveau: 'Indiquez une adresse e-mail valide.' }, 400);
+  if (nouvelle === u.email) return pageCompte(req, res, u.valeurs, { emailNouveau: 'C’est déjà l’adresse de votre compte.' }, 400);
+  if (!limite('courrielCompte', nouvelle)) {
+    noter('courrielCompte', nouvelle);
+    const jeton = await creerJeton(req.moi.id, 'email', nouvelle);
+    await envoyerCourriel({
+      a: nouvelle, sujet: 'Confirmez votre nouvelle adresse', titre: `Bonjour ${u.prenom},`,
+      lignes: ['Pour que cette adresse devienne celle de votre compte Seconde Classe, confirmez-la avec ce lien, valable 24 heures.'],
+      bouton: { texte: 'Confirmer cette adresse', lien: `${SITE_URL}/compte/confirmer-email?jeton=${jeton}` },
+      fin: ['Vous n’avez rien demandé ? Ignorez cet e-mail.'],
+    });
+    await envoyerCourriel({
+      a: u.email, sujet: 'Changement d’adresse demandé', titre: `Bonjour ${u.prenom},`,
+      lignes: [`Une demande de changement d’adresse vers ${masquer(nouvelle)} a été faite pour votre compte Seconde Classe. Votre adresse ne changera que si le lien envoyé à la nouvelle adresse est ouvert.`],
+      fin: [`Ce n’était pas vous ? Changez votre mot de passe : ${SITE_URL}/compte/oubli`],
+    });
+  }
+  res.redirect(303, '/compte?info=email-envoye#securite');
+});
+
+app.get('/compte/confirmer-email', async (req, res) => {
+  const j = await lireJeton(req.query.jeton, 'email');
+  pageLien(req, res, 'Nouvelle adresse e-mail', { mode: 'confirmerEmail', jeton: j ? req.query.jeton : null, email: j?.donnee });
+});
+
+app.post('/compte/confirmer-email', async (req, res) => {
+  const j = await consommerJeton(req.form.get('jeton'), 'email');
+  if (!j) return pageLien(req, res, 'Nouvelle adresse e-mail', { mode: 'confirmerEmail', jeton: null }, 400);
+  const deja = erreur('Adresse déjà utilisée', 'Cette adresse est déjà celle d’un autre compte. Votre adresse n’a pas changé.');
+  try {
+    const fait = await un(`UPDATE utilisateurs SET email = $2, email_verifie_le = now()
+      WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM utilisateurs WHERE email = $2) RETURNING id`, [j.utilisateur_id, j.donnee]);
+    if (!fait) return rendre(req, res, { ...deja, statut: 409 });
+  } catch (e) {
+    if (e.code === '23505') return rendre(req, res, { ...deja, statut: 409 }); // l'adresse a été prise entre-temps
+    throw e;
+  }
+  await db.query(`UPDATE jetons SET utilise_le = now() WHERE utilisateur_id = $1 AND usage = 'email' AND utilise_le IS NULL`, [j.utilisateur_id]);
+  res.redirect(303, '/compte?info=email-change');
+});
+
+app.post('/compte/deconnexion-partout', connecte, async (req, res) => {
+  await db.query('DELETE FROM sessions WHERE utilisateur_id = $1', [req.moi.id]);
+  res.clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/compte?info=deconnecte-partout');
 });
 
 // Action définitive : on redemande le mot de passe, au cas où la session serait restée ouverte.

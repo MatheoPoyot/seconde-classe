@@ -548,6 +548,71 @@ if (!url) {
     assert.match((await visiteur()(lienRecu('uma@exemple.fr', '/compte/verifier'))).page, /déjà servi, ou il a expiré/);
   });
 
+  test('e-mails : mot de passe et adresse', async () => {
+    const vic = visiteur(), vicAilleurs = visiteur(), anonyme = visiteur();
+    await inscrire(vic, 'Vic', 'vic@exemple.fr', 'motdepasse1');
+    await vicAilleurs('/compte/connexion', form({ email: 'vic@exemple.fr', mdp: 'motdepasse1' }));
+    const jetonDe = (lien) => new URL(lien, 'http://x').searchParams.get('jeton');
+
+    // mot de passe oublié : même réponse pour une adresse inconnue
+    let depuis = envoyes.length;
+    let r = await anonyme('/compte/oubli', form({ email: 'personne@exemple.fr' }));
+    assert.match(r.page, /Si un compte existe pour personne@exemple.fr/);
+    r = await anonyme('/compte/oubli', form({ email: 'VIC@exemple.fr' }));
+    assert.match(r.page, /Si un compte existe pour vic@exemple.fr/);
+    assert.deepEqual(envoyes.slice(depuis).map((e) => [e.a, e.sujet]), [['vic@exemple.fr', 'Choisir un nouveau mot de passe']]);
+    const jeton = jetonDe(lienRecu('vic@exemple.fr', '/compte/nouveau-mot-de-passe', depuis));
+    assert.match((await anonyme(`/compte/nouveau-mot-de-passe?jeton=${jeton}`)).page, /Choisissez votre nouveau mot de passe/);
+    r = await anonyme('/compte/nouveau-mot-de-passe', form({ jeton, mdp: 'court' }));
+    assert.equal(r.statut, 400);
+    assert.match(r.page, /8 à 200 caractères/);
+    depuis = envoyes.length;
+    r = await anonyme('/compte/nouveau-mot-de-passe', form({ jeton, mdp: 'nouveaumdp1' }));
+    assert.equal(r.lieu, '/compte?info=mdp-change');
+    assert.match((await anonyme('/compte')).page, /Bonjour Vic !/, 'connecté par le lien');
+    assert.match((await vic('/compte')).page, /Se connecter/, 'les autres appareils sont déconnectés');
+    assert.equal(envoyes.slice(depuis)[0].sujet, 'Votre mot de passe a été changé');
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'vic@exemple.fr', mdp: 'motdepasse1' }))).statut, 401);
+    assert.equal((await visiteur()('/compte/nouveau-mot-de-passe', form({ jeton, mdp: 'autremdp12' }))).statut, 400, 'le lien ne sert qu’une fois');
+
+    // changer de mot de passe depuis Mon compte : l'ancien est exigé, cette session reste ouverte
+    const vic2 = anonyme;
+    await vicAilleurs('/compte/connexion', form({ email: 'vic@exemple.fr', mdp: 'nouveaumdp1' }));
+    r = await vic2('/compte/mot-de-passe', form({ actuel: 'faux', nouveau: 'troisieme1' }));
+    assert.equal(r.statut, 400);
+    assert.match(r.page, /Mot de passe incorrect/);
+    r = await vic2('/compte/mot-de-passe', form({ actuel: 'nouveaumdp1', nouveau: 'troisieme1' }));
+    assert.equal(r.lieu, '/compte?info=mdp-change#securite');
+    assert.match((await vic2('/compte')).page, /Bonjour Vic !/);
+    assert.match((await vicAilleurs('/compte')).page, /Se connecter/);
+
+    // changer d'adresse : rien ne change avant le clic, l'ancienne adresse est prévenue
+    depuis = envoyes.length;
+    r = await vic2('/compte/email', form({ email: 'victor@exemple.fr', mdp: 'troisieme1' }));
+    assert.equal(r.lieu, '/compte?info=email-envoye#securite');
+    assert.equal(await compterOu('utilisateurs', `email = 'vic@exemple.fr'`), 1);
+    const avertissement = envoyes.slice(depuis).find((e) => e.a === 'vic@exemple.fr');
+    assert.match(avertissement.texte, /v\*\*\*@exemple\.fr/);
+    const lien = lienRecu('victor@exemple.fr', '/compte/confirmer-email', depuis);
+    assert.match((await anonyme(lien)).page, /Confirmez que victor@exemple.fr/);
+    r = await visiteur()('/compte/confirmer-email', form({ jeton: jetonDe(lien) }));
+    assert.equal(r.lieu, '/compte?info=email-change');
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'victor@exemple.fr', mdp: 'troisieme1' }))).statut, 303);
+    // une adresse déjà prise par un autre compte n'est pas volée
+    depuis = envoyes.length;
+    await vic2('/compte/email', form({ email: 'zelie@exemple.fr', mdp: 'troisieme1' }));
+    await inscrire(visiteur(), 'Zélie', 'zelie@exemple.fr', 'motdepasse1');
+    r = await visiteur()('/compte/confirmer-email', form({ jeton: jetonDe(lienRecu('zelie@exemple.fr', '/compte/confirmer-email', depuis)) }));
+    assert.equal(r.statut, 409);
+
+    // se déconnecter de tous les appareils
+    await vicAilleurs('/compte/connexion', form({ email: 'victor@exemple.fr', mdp: 'troisieme1' }));
+    r = await vic2('/compte/deconnexion-partout', form({}));
+    assert.equal(r.lieu, '/compte?info=deconnecte-partout');
+    assert.match((await vicAilleurs('/compte')).page, /Se connecter/);
+    assert.match((await vic2(r.lieu)).page, /Vous êtes déconnecté de tous vos appareils/);
+  });
+
   test('alertes', async () => {
     const pia = visiteur(), leo = visiteur();
     await inscrire(pia, 'Pia', 'pia@exemple.fr', 'motdepasse1');
