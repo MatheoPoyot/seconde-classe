@@ -81,7 +81,7 @@ const LIMITES = {
   message: [30, 10 * MINUTE],
   annonce: [20, 24 * 60 * MINUTE],
   signalement: [10, 60 * MINUTE],
-  annuaire: [30, 10 * MINUTE], // recherches dans l'annuaire des établissements (service extérieur)
+  annuaire: [120, 10 * MINUTE], // recherches d'établissements, suggestions en temps réel comprises (cache devant le service extérieur)
 };
 // shortcut: compteurs en mémoire, propres à un seul processus et remis à zéro au redémarrage ; passer à la base si plusieurs instances.
 const compteurs = new Map();
@@ -183,27 +183,57 @@ const MAX_ETABLISSEMENTS = 3;
 // Un guillemet ou une barre oblique inverse ferait sortir le texte de la chaîne de la requête ODSQL.
 const odsql = (s) => s.replace(/["\\]/g, ' ').trim();
 
-// Renvoie au plus 10 établissements ouverts, ou undefined si l'annuaire ne répond pas.
-async function annuaire(condition) {
+// Renvoie au plus `limite` établissements ouverts, ou undefined si l'annuaire ne répond pas.
+async function annuaire(condition, limite = 10) {
   try {
     const params = new URLSearchParams({
       where: `${condition} AND etat="OUVERT"`,
-      select: 'identifiant_de_l_etablissement,nom_etablissement,type_etablissement,nom_commune,latitude,longitude',
+      select: 'identifiant_de_l_etablissement,nom_etablissement,type_etablissement,nom_commune,code_postal,latitude,longitude',
       order_by: 'nom_etablissement',
-      limit: '10',
+      limit: String(limite),
     });
     const reponse = await fetch(`${ANNUAIRE}?${params}`, { signal: AbortSignal.timeout(4000) });
     if (!reponse.ok) return undefined;
     return (await reponse.json()).results.map((e) => ({
       uai: e.identifiant_de_l_etablissement, nom: e.nom_etablissement, type: e.type_etablissement,
-      commune: e.nom_commune, lat: e.latitude ?? null, lon: e.longitude ?? null,
+      commune: e.nom_commune, cp: e.code_postal ?? null, lat: e.latitude ?? null, lon: e.longitude ?? null,
     }));
   } catch {
     return undefined;
   }
 }
-const chercherEtablissements = (nom, ville) =>
-  annuaire(`search(nom_etablissement, "${odsql(nom)}")${odsql(ville) ? ` AND search(nom_commune, "${odsql(ville)}")` : ''}`);
+// Un seul champ : chaque mot doit se trouver dans le nom ou la commune (ou le code postal, pour un nombre).
+// L'annuaire complète le dernier mot et ignore les accents : « jules ver nant » trouve le Lycée Jules Verne de Nantes.
+// Un cache de 10 minutes évite de rappeler l'annuaire à chaque lettre tapée.
+// shortcut: cache en mémoire, propre à un processus ; suffisant tant que le site tourne en une seule instance.
+const cacheAnnuaire = new Map();
+async function chercherEtablissements(saisie) {
+  const mots = norm(odsql(saisie)).split(/\s+/).filter((m) => m.length >= 2).slice(0, 6);
+  if (!mots.length) return [];
+  const cle = mots.join(' ');
+  const deja = cacheAnnuaire.get(cle);
+  if (deja && Date.now() - deja.le < 10 * MINUTE) return deja.trouves;
+  const trouves = await annuaire(mots.map((m) => (/^\d+$/.test(m) ? `search(code_postal, "${m}")`
+    : `(search(nom_etablissement, "${m}") OR search(nom_commune, "${m}"))`)).join(' AND '), 20);
+  if (trouves) {
+    if (cacheAnnuaire.size >= 500) cacheAnnuaire.delete(cacheAnnuaire.keys().next().value);
+    cacheAnnuaire.set(cle, { le: Date.now(), trouves });
+  }
+  return trouves;
+}
+
+// D'abord les établissements où des familles sont déjà inscrites (le bouche-à-oreille), puis ceux de sa ville, puis par nom.
+async function classerEtablissements(trouves, moi) {
+  const familles = new Map((await q('SELECT uai, count(*)::int AS n FROM membres_etablissements WHERE uai = ANY($1) GROUP BY uai',
+    [trouves.map((e) => e.uai)])).map((f) => [f.uai, f.n]));
+  const suivis = new Set((await q('SELECT uai FROM membres_etablissements WHERE utilisateur_id = $1', [moi.id])).map((m) => m.uai));
+  const ville = norm(moi.ville ?? '');
+  const chezMoi = (e) => Number(Boolean(ville) && norm(e.commune) === ville);
+  return trouves
+    .map((e) => ({ uai: e.uai, nom: e.nom, type: e.type, commune: e.commune, cp: e.cp, familles: familles.get(e.uai) ?? 0, suivi: suivis.has(e.uai) }))
+    .sort((a, b) => b.familles - a.familles || chezMoi(b) - chezMoi(a) || a.nom.localeCompare(b.nom, 'fr'))
+    .slice(0, 8);
+}
 
 const mesEtablissements = (utilisateur) => q(`SELECT e.uai, e.nom, e.commune FROM membres_etablissements m
   JOIN etablissements e USING (uai) WHERE m.utilisateur_id = $1 ORDER BY e.nom`, [utilisateur]);
@@ -818,7 +848,7 @@ async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrou
     props: {
       v: valeurs, erreurs, avis, info: info(req), etablissements, recherche,
       alertes: alertes.map((al) => ({ id: al.id, texte: al.texte, nouvelles: al.nouvelles })),
-      trouves: trouves && trouves.map((e) => ({ uai: e.uai, nom: e.nom, type: e.type, commune: e.commune })),
+      trouves,
     },
   });
 }
@@ -826,14 +856,15 @@ async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrou
 app.get('/compte', async (req, res) => {
   const suite = sur(req.query.suite) ?? '/';
   if (!req.moi) return pageConnexion(req, res, { inscription: req.query.inscription === '1', suite });
-  // recherche d'un établissement dans l'annuaire (formulaire « Ajouter un établissement »)
-  const recherche = { nom: texte(req.query.etab_nom, 80), ville: texte(req.query.etab_ville, 80) };
+  // recherche d'un établissement sans JavaScript (avec JavaScript, les suggestions arrivent pendant la frappe)
+  const recherche = texte(req.query.etab, 80);
   let trouves;
-  if (odsql(recherche.nom).length >= 2) {
+  if (odsql(recherche).length >= 3) {
     if (limite('annuaire', req.moi.id)) trouves = undefined;
     else {
       noter('annuaire', req.moi.id);
-      trouves = await chercherEtablissements(recherche.nom, recherche.ville);
+      trouves = await chercherEtablissements(recherche);
+      if (trouves) trouves = await classerEtablissements(trouves, req.moi);
     }
     trouves ??= null; // null : l'annuaire n'a pas répondu
   }
@@ -841,6 +872,17 @@ app.get('/compte', async (req, res) => {
 });
 
 // ——— Établissements ———
+
+// Suggestions pendant la frappe, pour « Mes établissements ». Le serveur interroge l'annuaire à la place du navigateur.
+app.get('/etablissements/suggestions', connecte, async (req, res) => {
+  const saisie = texte(req.query.q, 80);
+  if (odsql(saisie).length < 3) return res.json({ etablissements: [] });
+  if (limite('annuaire', req.moi.id)) return res.status(429).json({ erreur: 'Vous avez fait beaucoup de recherches. Réessayez dans quelques minutes.' });
+  noter('annuaire', req.moi.id);
+  const trouves = await chercherEtablissements(saisie);
+  if (!trouves) return res.status(502).json({ erreur: 'L’annuaire de l’Éducation nationale ne répond pas. Réessayez dans un instant.' });
+  res.json({ etablissements: await classerEtablissements(trouves, req.moi) });
+});
 
 app.get('/etablissements/:uai', async (req, res) => {
   const moi = req.moi;

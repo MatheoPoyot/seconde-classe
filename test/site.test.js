@@ -36,12 +36,16 @@ if (!url) {
   const ECOLES = [ecole('0440022K', 'Lycée Jules Verne', 'Lycée', 'Nantes'), ecole('0440001A', 'Collège Anne de Bretagne', 'Collège', 'Nantes'),
     ecole('0440002B', 'École Sainte-Anne', 'Ecole', 'Nantes'), ecole('0440003C', 'Collège Victor Hugo', 'Collège', 'Nantes')];
   const sansAccent = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  let appelsAnnuaire = 0;
   const annuaire = createServer((req, res) => {
+    appelsAnnuaire++;
     const where = new URL(req.url, 'http://x').searchParams.get('where') ?? '';
     const uai = where.match(/identifiant_de_l_etablissement="(\w+)"/)?.[1];
-    const nom = where.match(/search\(nom_etablissement, "([^"]*)"\)/)?.[1];
-    if (nom === 'panne') { res.statusCode = 500; return res.end(); }
-    const results = ECOLES.filter((e) => (uai ? e.identifiant_de_l_etablissement === uai : sansAccent(e.nom_etablissement).includes(sansAccent(nom ?? '-'))));
+    // chaque mot cherché dans le nom ou la commune, complété comme le fait l'annuaire (« ver » trouve Verne)
+    const mots = [...where.matchAll(/search\(nom_etablissement, "([^"]*)"\)/g)].map((m) => m[1]);
+    if (mots.includes('panne')) { res.statusCode = 500; return res.end(); }
+    const correspond = (e) => mots.length > 0 && mots.every((m) => sansAccent(`${e.nom_etablissement} ${e.nom_commune}`).split(/[\s-]+/).some((w) => w.startsWith(m)));
+    const results = ECOLES.filter((e) => (uai ? e.identifiant_de_l_etablissement === uai : correspond(e)));
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ total_count: results.length, results }));
   }).listen(0, '127.0.0.1');
@@ -285,13 +289,28 @@ if (!url) {
     await inscrire(sam, 'Sam', 'sam@exemple.fr', 'motdepasse7');
 
     // chercher son établissement dans l'annuaire, puis l'ajouter
-    let r = await zoe('/compte?etab_nom=jules+verne&etab_ville=Nantes');
+    let r = await zoe('/compte?etab=jules+ver+nantes');
     assert.match(r.page, /Lycée Jules Verne/);
     assert.match(r.page, /etablissements\/0440022K\/rejoindre/);
-    assert.match((await zoe('/compte?etab_nom=panne')).page, /ne répond pas/);
+    assert.match((await zoe('/compte?etab=panne')).page, /ne répond pas/);
     r = await zoe('/etablissements/0440022K/rejoindre', form({ retour: '/compte' }));
     assert.equal(r.lieu, '/compte?info=rejoint');
     await ali('/etablissements/0440022K/rejoindre', form({}));
+
+    // suggestions pendant la frappe : 3 lettres au moins, plusieurs mots, celles où des familles sont inscrites d'abord
+    const suggestions = async (qui, saisie) => JSON.parse((await qui(`/etablissements/suggestions?q=${encodeURIComponent(saisie)}`, undefined, { accept: 'application/json' })).page);
+    assert.deepEqual(await suggestions(sam, 'ju'), { etablissements: [] });
+    let s = (await suggestions(sam, 'coll nant')).etablissements;
+    assert.deepEqual(s.map((e) => e.nom), ['Collège Anne de Bretagne', 'Collège Victor Hugo']);
+    s = (await suggestions(sam, 'nantes')).etablissements;
+    assert.equal(s[0].nom, 'Lycée Jules Verne', 'les établissements où des familles sont inscrites d’abord');
+    assert.equal(s[0].familles, 2);
+    assert.equal((await suggestions(zoe, 'jules nantes')).etablissements[0].suivi, true);
+    const appels = appelsAnnuaire;
+    await suggestions(sam, 'Coll  NANT');
+    assert.equal(appelsAnnuaire, appels, 'la même recherche sort du cache, sans rappeler l’annuaire');
+    r = await anonyme('/etablissements/suggestions?q=nantes', undefined, { accept: 'application/json' });
+    assert.equal(r.statut, 401);
     assert.match((await zoe('/compte')).page, /Lycée Jules Verne \(Nantes\)/);
     // trois établissements au plus, et jamais un code inventé
     for (const uai of ['0440001A', '0440002B']) await zoe(`/etablissements/${uai}/rejoindre`, form({}));
