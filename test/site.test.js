@@ -401,6 +401,7 @@ if (!url) {
     assert.match(r.page, /Paul Martin &lt;paul@exemple.fr&gt;/);
     assert.match(r.page, /Insistant\./);
     assert.equal((await eva('/moderation')).statut, 404);
+    assert.equal((await anonyme('/moderation')).statut, 404, 'un visiteur ne sait même pas que la page existe');
     assert.equal((await eva('/moderation/decisions', form({ cle: `annonce:${flute}`, action: 'masquer' }))).statut, 404);
 
     // masquer une annonce : explication obligatoire, l'annonce disparaît, son autrice voit le motif

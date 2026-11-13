@@ -1068,7 +1068,7 @@ app.get(['/mentions-legales', '/conditions', '/confidentialite'], (req, res) => 
 // Réservée aux modérateurs (npm run moderateur) ; les autres voient une page introuvable.
 const moderation = (req, res, next) => (req.moi?.moderateur ? next() : pasTrouve(req, res));
 
-app.get('/moderation', connecte, moderation, async (req, res) => {
+app.get('/moderation', moderation, async (req, res) => {
   const journal = req.query.vue === 'journal';
   let groupes = [], decisions = [];
   if (!journal) {
@@ -1108,7 +1108,7 @@ app.get('/moderation', connecte, moderation, async (req, res) => {
   });
 });
 
-app.post('/moderation/decisions', connecte, moderation, async (req, res) => {
+app.post('/moderation/decisions', moderation, async (req, res) => {
   const [type, id] = String(req.form.get('cle') ?? '').split(':');
   const n = Number(id);
   const action = parmi(req.form.get('action'), type === 'annonce' ? ['masquer', 'suspendre', 'classer'] : ['suspendre', 'classer']);
@@ -1136,7 +1136,7 @@ app.post('/moderation/decisions', connecte, moderation, async (req, res) => {
 });
 
 // Annuler une décision encore en vigueur : l'annonce redevient visible, ou le compte est rétabli.
-app.post('/moderation/decisions/:id/annuler', connecte, moderation, async (req, res) => {
+app.post('/moderation/decisions/:id/annuler', moderation, async (req, res) => {
   const d = await un('SELECT id, action, cible_id, annonce_id, titre FROM decisions WHERE id = $1', [req.params.id]);
   if (!d || !['masquer', 'suspendre'].includes(d.action)) return pasTrouve(req, res);
   if (d.cible_id === req.moi.id) return res.redirect(303, '/moderation?vue=journal&info=soi-meme');
