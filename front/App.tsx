@@ -7,6 +7,7 @@ import { Alertes } from './vues/Alertes';
 import { Annonce } from './vues/Annonce';
 import { Chercher } from './vues/Chercher';
 import { Compte, Connexion } from './vues/Compte';
+import { CompteLiens } from './vues/CompteLiens';
 import { Donner, MesAnnonces } from './vues/Donner';
 import { Erreur } from './vues/Erreur';
 import { Affiche, Etablissement } from './vues/Etablissement';
@@ -23,6 +24,7 @@ const VUES: Record<string, ComponentType<any>> = {
   chercher: Chercher,
   compte: Compte,
   connexion: Connexion,
+  liens: CompteLiens,
   donner: Donner,
   mesAnnonces: MesAnnonces,
   legal: Legal,

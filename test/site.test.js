@@ -53,6 +53,7 @@ if (!url) {
   process.env.ANNUAIRE_URL = `http://127.0.0.1:${annuaire.address().port}/records`;
   after(() => annuaire.close());
   const { app, db, reseau } = await import('../server.js');
+  const { envoyes } = await import('../courriel.js');
   const { migrer } = await import('../migrer.js');
   await migrer(db);
   const serveur = app.listen(0, '127.0.0.1');
@@ -69,7 +70,18 @@ if (!url) {
     };
   };
   const form = (o) => new URLSearchParams(o);
-  const inscrire = (qui, prenom, email, mdp) => qui('/compte/inscription', form({ prenom, email, mdp, majeur: 'oui' }));
+  // Le lien d'un e-mail envoyé à `email` depuis `depuis` (indice dans `envoyes`), réduit à son chemin.
+  const lienRecu = (email, chemin, depuis = 0) => {
+    const m = envoyes.slice(depuis).reverse().find((e) => e.a === email.toLowerCase() && e.texte.includes(chemin));
+    return m && new URL(m.texte.match(new RegExp(`https?://\\S*${chemin}\\S*`))[0]).href.replace(/^https?:\/\/[^/]+/, '');
+  };
+  // S'inscrire, puis activer le compte par le lien reçu : la session s'ouvre à ce moment-là.
+  const inscrire = async (qui, prenom, email, mdp) => {
+    const depuis = envoyes.length;
+    const r = await qui('/compte/inscription', form({ prenom, email, mdp, majeur: 'oui' }));
+    const lien = lienRecu(email, '/compte/verifier', depuis);
+    return lien ? qui('/compte/verifier', form({ jeton: new URL(lien, 'http://x').searchParams.get('jeton') })) : r;
+  };
   const compter = async (table) => (await db.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
   const compterOu = async (table, ou, args) => (await db.query(`SELECT count(*)::int AS n FROM ${table} WHERE ${ou}`, args)).rows[0].n;
   const octets = async (chemin) => Buffer.from(await (await fetch(adresse + chemin)).arrayBuffer());
@@ -101,9 +113,13 @@ if (!url) {
     assert.equal(r.lieu, '/compte?info=bienvenue');
     r = await ines('/compte/profil', form({ prenom: 'Inès', ville: 'Nantes' }));
     assert.equal(r.lieu, '/compte?info=profil');
-    r = await inscrire(anonyme, 'Bis', 'INES@exemple.fr', 'motdepasse1');
-    assert.equal(r.statut, 400);
-    assert.match(r.page, /Un compte existe déjà/);
+    // une adresse déjà inscrite : la même réponse, et son titulaire est prévenu
+    const avant = envoyes.length;
+    r = await anonyme('/compte/inscription', form({ prenom: 'Bis', email: 'INES@exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+    assert.equal(r.statut, 200);
+    assert.match(r.page, /Nous venons d’envoyer un lien à ines@exemple.fr/);
+    assert.deepEqual(envoyes.slice(avant).map((e) => [e.a, e.sujet]), [['ines@exemple.fr', 'Votre adresse est déjà inscrite sur Seconde Classe']]);
+    assert.equal(await compterOu('utilisateurs', `prenom = 'Bis'`), 0);
     await inscrire(noe, 'Noé', 'noe@exemple.fr', 'motdepasse2');
     await inscrire(lou, 'Lou', 'lou@exemple.fr', 'motdepasse3');
     assert.match((await db.query(`SELECT mdp FROM utilisateurs WHERE email = 'noe@exemple.fr'`)).rows[0].mdp, /^argon2id\$/);
@@ -493,6 +509,43 @@ if (!url) {
     assert.ok(json.journal_identification.some((j) => j.operation === 'inscription' && j.ip));
     assert.doesNotMatch(JSON.stringify(json), /max@exemple\.fr|modo@exemple\.fr/, 'jamais l’adresse des autres');
     assert.equal((await anonyme('/compte/export')).statut, 303);
+  });
+
+  test('e-mails : inscription vérifiée', async () => {
+    const tom = visiteur();
+    const depuis = envoyes.length;
+    let r = await tom('/compte/inscription', form({ prenom: 'Tom', email: 'Tom@Exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+    assert.match(r.page, /Nous venons d’envoyer un lien à tom@exemple.fr/);
+    const verification = envoyes.slice(depuis).find((e) => e.a === 'tom@exemple.fr');
+    assert.equal(verification.sujet, 'Activez votre compte Seconde Classe');
+    assert.match(verification.html, /Bienvenue Tom !/);
+    // pas de session avant le lien, ni avec le bon mot de passe
+    assert.match((await tom('/compte')).page, /Se connecter/);
+    r = await tom('/compte/connexion', form({ email: 'tom@exemple.fr', mdp: 'motdepasse1' }));
+    assert.equal(r.statut, 403);
+    assert.match(r.page, /pas encore vérifiée/);
+    assert.match(r.page, /Renvoyer le lien d’activation/);
+    // le lien affiche un bouton ; le bouton active une fois, connecte, puis le lien ne sert plus
+    const jeton = new URL(lienRecu('tom@exemple.fr', '/compte/verifier', depuis), 'http://x').searchParams.get('jeton');
+    assert.match((await tom(`/compte/verifier?jeton=${jeton}`)).page, /Activer mon compte/);
+    assert.match((await tom('/compte')).page, /Se connecter/, 'ouvrir le lien n’active rien');
+    r = await tom('/compte/verifier', form({ jeton }));
+    assert.equal(r.lieu, '/compte?info=bienvenue');
+    assert.match((await tom('/compte')).page, /Bonjour Tom !/);
+    assert.equal((await visiteur()('/compte/verifier', form({ jeton }))).statut, 400);
+    assert.match((await visiteur()(`/compte/verifier?jeton=${jeton}`)).page, /déjà servi, ou il a expiré/);
+    // renvoyer le lien : même réponse pour une adresse inconnue ; 3 e-mails par heure au plus vers une adresse
+    await visiteur()('/compte/inscription', form({ prenom: 'Uma', email: 'uma@exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+    for (let i = 0; i < 4; i++) {
+      r = await visiteur()('/compte/verification/renvoyer', form({ email: 'uma@exemple.fr' }));
+      assert.match(r.page, /Nous venons d’envoyer un lien à uma@exemple.fr/);
+    }
+    assert.equal(envoyes.filter((e) => e.a === 'uma@exemple.fr').length, 3);
+    assert.match((await visiteur()('/compte/verification/renvoyer', form({ email: 'personne@exemple.fr' }))).page, /Nous venons d’envoyer un lien à personne@exemple.fr/);
+    assert.equal(envoyes.filter((e) => e.a === 'personne@exemple.fr').length, 0);
+    // un lien expiré ne sert plus
+    await db.query(`UPDATE jetons SET expire_le = now() - interval '1 minute' WHERE utilisateur_id = (SELECT id FROM utilisateurs WHERE email = 'uma@exemple.fr')`);
+    assert.match((await visiteur()(lienRecu('uma@exemple.fr', '/compte/verifier'))).page, /déjà servi, ou il a expiré/);
   });
 
   test('alertes', async () => {

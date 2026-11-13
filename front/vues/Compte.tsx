@@ -13,7 +13,9 @@ import { Repli } from '../composants/Repli';
 import type { EtablissementCourt, Erreurs, Info as InfoT, Moi } from '../types';
 
 // Mot de passe, avec un bouton pour l'afficher (seulement avec JavaScript).
-function MotDePasse({ id, nouveau, aide, erreur, label = 'Mot de passe' }: { id: string; nouveau?: boolean; aide?: string; erreur?: string; label?: string }) {
+export function MotDePasse({ id, nouveau, aide, erreur, label = 'Mot de passe', name = 'mdp' }: {
+  id: string; nouveau?: boolean; aide?: string; erreur?: string; label?: string; name?: string;
+}) {
   const monte = useMonte();
   const [visible, setVisible] = useState(false);
   const note = erreur ? `${id}-erreur` : aide ? `${id}-aide` : undefined;
@@ -21,7 +23,7 @@ function MotDePasse({ id, nouveau, aide, erreur, label = 'Mot de passe' }: { id:
     <Field data-invalid={erreur ? true : undefined}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="relative">
-        <Input id={id} name="mdp" type={visible ? 'text' : 'password'} autoComplete={nouveau ? 'new-password' : 'current-password'}
+        <Input id={id} name={name} type={visible ? 'text' : 'password'} autoComplete={nouveau ? 'new-password' : 'current-password'}
           aria-invalid={erreur ? true : undefined} aria-describedby={note} className={monte ? 'pr-12' : undefined} />
         {monte && (
           <button type="button" onClick={() => setVisible((v) => !v)} aria-pressed={visible} aria-label="Afficher le mot de passe"
@@ -36,8 +38,8 @@ function MotDePasse({ id, nouveau, aide, erreur, label = 'Mot de passe' }: { id:
   );
 }
 
-export function Connexion({ inscription, v = {}, erreurs = {}, suite }: {
-  inscription: boolean; v?: { prenom?: string; email?: string; majeur?: boolean }; erreurs?: Erreurs; suite: string;
+export function Connexion({ inscription, v = {}, erreurs = {}, suite, nonVerifie = false, info }: {
+  inscription: boolean; v?: { prenom?: string; email?: string; majeur?: boolean }; erreurs?: Erreurs; suite: string; nonVerifie?: boolean; info?: InfoT;
 }) {
   const vers = (insc: boolean) => `/compte?${new URLSearchParams({ ...(insc ? { inscription: '1' } : {}), ...(suite !== '/' ? { suite } : {}) })}`;
   const onglet = 'inline-flex h-11 flex-1 items-center justify-center rounded-lg px-3 font-bold text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-sm';
@@ -52,6 +54,7 @@ export function Connexion({ inscription, v = {}, erreurs = {}, suite }: {
       </nav>
       <form method="post" action={inscription ? '/compte/inscription' : '/compte/connexion'} className="flex flex-col gap-5 rounded-2xl border bg-card p-5 sm:p-6">
         <input type="hidden" name="suite" value={suite} />
+        <Info info={info} />
         {erreurs.general && <Info info={[erreurs.general, 'erreur']} />}
         {inscription && (
           <Champ label="Prénom" name="prenom" autoComplete="given-name" maxLength={40} aide="Seul votre prénom est montré aux autres." defaultValue={v.prenom} erreur={erreurs.prenom} />
@@ -72,6 +75,13 @@ export function Connexion({ inscription, v = {}, erreurs = {}, suite }: {
           </p>
         )}
       </form>
+      {nonVerifie && (
+        <form method="post" action="/compte/verification/renvoyer" className="flex flex-col gap-3 rounded-2xl border bg-card p-5">
+          <input type="hidden" name="email" value={v.email ?? ''} />
+          <p>Le lien n’est plus valable, ou vous ne le trouvez pas ?</p>
+          <Button type="submit" variant="outline">Renvoyer le lien d’activation</Button>
+        </form>
+      )}
     </Page>
   );
 }

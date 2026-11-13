@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import express from 'express';
 import pg from 'pg';
 import qrcode from 'qrcode-generator';
+import { envoyerCourriel, SITE_URL } from './courriel.js';
 import sharp from 'sharp';
 import {
   article, CATEGORIES, decrire, ETATS, libelleMotif, MOTIFS, MOTIFS_DECISION, MOTIFS_MEMBRE, NIVEAUX, PAR_PAGE, prixTexte,
@@ -48,7 +49,7 @@ const INFOS = new Map(Object.entries({
   signalement: ['Merci. Nous allons vérifier cette annonce.'],
   avis: ['Merci, votre avis est publié.'],
   profil: ['Votre profil est enregistré.'],
-  bienvenue: ['Votre compte est créé. Indiquez votre ville et l’établissement de vos enfants pour voir les annonces qui vous concernent.'],
+  bienvenue: ['Votre compte est activé. Indiquez votre ville et l’établissement de vos enfants pour voir les annonces qui vous concernent.'],
   'compte-supprime': ['Votre compte est supprimé.'],
   rejoint: ['Établissement ajouté. Vous voyez maintenant les annonces de ses familles.'],
   'trop-etablissements': ['Vous suivez déjà 3 établissements. Retirez-en un pour en ajouter un autre.', 'erreur'],
@@ -85,6 +86,8 @@ const LIMITES = {
   message: [30, 10 * MINUTE],
   annonce: [20, 24 * 60 * MINUTE],
   signalement: [10, 60 * MINUTE],
+  renvoi: [10, 60 * MINUTE], // demandes de lien (activation, mot de passe oublié) depuis un réseau
+  courrielCompte: [3, 60 * MINUTE], // e-mails de compte vers une même adresse : personne ne s'en sert pour la bombarder
   annuaire: [120, 10 * MINUTE], // recherches d'établissements, suggestions en temps réel comprises (cache devant le service extérieur)
 };
 // shortcut: compteurs en mémoire, propres à un seul processus et remis à zéro au redémarrage ; passer à la base si plusieurs instances.
@@ -313,6 +316,35 @@ async function ouvrirSession(req, res, utilisateur) {
   await db.query('DELETE FROM sessions WHERE expire_le < now()');
   await db.query(`INSERT INTO sessions (jeton, utilisateur_id, expire_le) VALUES ($1, $2, now() + interval '30 days')`, [sha(jeton), utilisateur]);
   res.cookie(NOM_COOKIE, jeton, { ...optionsCookie(req), maxAge: 30 * 864e5 });
+}
+
+// ——— Liens envoyés par e-mail ———
+
+const DUREES_JETON = { verification: '48 hours', mdp: '1 hour', email: '24 hours' };
+
+// Un lien à usage unique : seule l'empreinte du jeton est gardée en base.
+async function creerJeton(utilisateur, usage, donnee = null) {
+  const jeton = randomBytes(32).toString('base64url');
+  await db.query(`INSERT INTO jetons (empreinte, utilisateur_id, usage, donnee, expire_le) VALUES ($1, $2, $3, $4, now() + $5::interval)`,
+    [sha(jeton), utilisateur, usage, donnee, DUREES_JETON[usage]]);
+  return jeton;
+}
+const jetonValide = (jeton) => typeof jeton === 'string' && /^[\w-]{43}$/.test(jeton);
+// Lire un lien encore valable, sans le consommer (la page qui l'affiche) ; le consommer, une seule fois (le bouton).
+const lireJeton = (jeton, usage) => (jetonValide(jeton) ? un(`SELECT j.utilisateur_id, j.donnee FROM jetons j JOIN utilisateurs u ON u.id = j.utilisateur_id
+  WHERE j.empreinte = $1 AND j.usage = $2 AND j.utilise_le IS NULL AND j.expire_le > now() AND u.supprime_le IS NULL`, [sha(jeton), usage]) : null);
+const consommerJeton = (jeton, usage) => (jetonValide(jeton) ? un(`UPDATE jetons j SET utilise_le = now() FROM utilisateurs u
+  WHERE u.id = j.utilisateur_id AND j.empreinte = $1 AND j.usage = $2 AND j.utilise_le IS NULL AND j.expire_le > now() AND u.supprime_le IS NULL
+  RETURNING j.utilisateur_id, j.donnee`, [sha(jeton), usage]) : null);
+
+async function courrielVerification(u) {
+  const jeton = await creerJeton(u.id, 'verification');
+  return envoyerCourriel({
+    a: u.email, sujet: 'Activez votre compte Seconde Classe', titre: `Bienvenue ${u.prenom} !`,
+    lignes: ['Il ne reste qu’une étape : ouvrez ce lien pour activer votre compte. Il est valable 48 heures.'],
+    bouton: { texte: 'Activer mon compte', lien: `${SITE_URL}/compte/verifier?jeton=${jeton}` },
+    fin: ['Vous n’avez pas créé de compte ? Ignorez cet e-mail : sans clic, aucun compte n’est activé.'],
+  });
 }
 
 // ——— Application ———
@@ -964,8 +996,11 @@ app.post('/messages/:id/avis', connecte, async (req, res) => {
 
 // ——— Compte ———
 
-const pageConnexion = (req, res, { inscription = false, v: valeurs = {}, erreurs = {}, suite, statut = 200 }) =>
-  rendre(req, res, { titre: inscription ? 'Créer un compte' : 'Se connecter', courant: 'compte', statut, vue: 'connexion', props: { inscription, v: valeurs, erreurs, suite } });
+const pageConnexion = (req, res, { inscription = false, v: valeurs = {}, erreurs = {}, suite, statut = 200, nonVerifie = false }) =>
+  rendre(req, res, {
+    titre: inscription ? 'Créer un compte' : 'Se connecter', courant: 'compte', statut, vue: 'connexion',
+    props: { inscription, v: valeurs, erreurs, suite, nonVerifie, info: info(req) },
+  });
 
 async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrouve = {}) {
   const moi = req.moi;
@@ -1104,16 +1139,63 @@ app.post('/compte/inscription', async (req, res) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valeurs.email)) erreurs.email = 'Indiquez une adresse e-mail valide.';
   if (mdp.length < 8 || mdp.length > 200) erreurs.mdp = 'Indiquez un mot de passe de 8 à 200 caractères.';
   if (!valeurs.majeur) erreurs.majeur = 'Seuls les adultes peuvent créer un compte. Un parent peut publier pour son enfant.';
-  let u = null;
-  if (!Object.keys(erreurs).length) {
-    u = await un(`INSERT INTO utilisateurs (prenom, email, mdp, majeur_declare_le) VALUES ($1, $2, $3, now())
-      ON CONFLICT (email) DO NOTHING RETURNING id`, [valeurs.prenom, valeurs.email, await hacherMdp(mdp)]);
-    if (!u) erreurs.email = 'Un compte existe déjà avec cette adresse. Connectez-vous.';
+  if (Object.keys(erreurs).length) return pageConnexion(req, res, { inscription: true, v: valeurs, erreurs, suite, statut: 400 });
+  // Nouvelle adresse : compte créé, à activer par le lien reçu. Adresse connue : son titulaire est prévenu, rien n'est créé.
+  // La réponse est la même dans les deux cas : on ne devine pas qui est inscrit.
+  const u = await un(`INSERT INTO utilisateurs (prenom, email, mdp, majeur_declare_le) VALUES ($1, $2, $3, now())
+    ON CONFLICT (email) DO NOTHING RETURNING id, prenom, email`, [valeurs.prenom, valeurs.email, await hacherMdp(mdp)]);
+  if (u) {
+    await tracer(req, 'inscription', `compte:${u.id}`, u.id);
+    await courrielVerification(u);
+    noter('courrielCompte', u.email);
+  } else {
+    await prevenirAdresseConnue(valeurs.email);
   }
-  if (!u) return pageConnexion(req, res, { inscription: true, v: valeurs, erreurs, suite, statut: 400 });
-  await tracer(req, 'inscription', `compte:${u.id}`, u.id);
-  await ouvrirSession(req, res, u.id);
-  res.redirect(303, suite === '/' ? '/compte?info=bienvenue' : suite);
+  pageBoite(req, res, valeurs.email);
+});
+
+// Quelqu'un s'inscrit avec une adresse déjà connue : son titulaire reçoit un nouveau lien (compte pas encore activé)
+// ou un avertissement (compte actif).
+async function prevenirAdresseConnue(email) {
+  const u = await un('SELECT id, prenom, email, email_verifie_le FROM utilisateurs WHERE email = $1', [email]);
+  if (!u || limite('courrielCompte', email)) return;
+  noter('courrielCompte', email);
+  if (!u.email_verifie_le) return courrielVerification(u);
+  await envoyerCourriel({
+    a: email, sujet: 'Votre adresse est déjà inscrite sur Seconde Classe', titre: `Bonjour ${u.prenom},`,
+    lignes: ['Quelqu’un, peut-être vous, a voulu créer un compte Seconde Classe avec cette adresse. Elle en a déjà un : aucun nouveau compte n’a été créé.'],
+    bouton: { texte: 'Me connecter', lien: `${SITE_URL}/compte` },
+    fin: [`Mot de passe oublié ? Choisissez-en un nouveau : ${SITE_URL}/compte/oubli`, 'Ce n’était pas vous ? Vous pouvez ignorer cet e-mail.'],
+  });
+}
+
+// « Ouvrez le lien que nous venons d'envoyer » : la même page après une inscription, un renvoi, une adresse inconnue.
+const pageBoite = (req, res, email) => rendre(req, res, { titre: 'Vérifiez votre boîte', courant: 'compte', vue: 'liens', props: { mode: 'boite', email } });
+
+app.post('/compte/verification/renvoyer', async (req, res) => {
+  const email = champ(req, 'email').toLowerCase();
+  if (limite('renvoi', reseau(req.ip))) return pageBoite(req, res, email);
+  noter('renvoi', reseau(req.ip));
+  const u = await un('SELECT id, prenom, email FROM utilisateurs WHERE email = $1 AND email_verifie_le IS NULL', [email]);
+  if (u && !limite('courrielCompte', email)) {
+    noter('courrielCompte', email);
+    await courrielVerification(u);
+  }
+  pageBoite(req, res, email);
+});
+
+// Le lien de l'e-mail mène à une page avec un bouton : une messagerie qui ouvre les liens d'elle-même ne l'active pas.
+app.get('/compte/verifier', async (req, res) => {
+  const valable = Boolean(await lireJeton(req.query.jeton, 'verification'));
+  rendre(req, res, { titre: 'Activer mon compte', courant: 'compte', vue: 'liens', props: { mode: 'verifier', jeton: valable ? req.query.jeton : null } });
+});
+
+app.post('/compte/verifier', async (req, res) => {
+  const j = await consommerJeton(req.form.get('jeton'), 'verification');
+  if (!j) return rendre(req, res, { titre: 'Activer mon compte', courant: 'compte', statut: 400, vue: 'liens', props: { mode: 'verifier', jeton: null } });
+  await db.query('UPDATE utilisateurs SET email_verifie_le = coalesce(email_verifie_le, now()) WHERE id = $1', [j.utilisateur_id]);
+  await ouvrirSession(req, res, j.utilisateur_id);
+  res.redirect(303, '/compte?info=bienvenue');
 });
 
 app.post('/compte/connexion', async (req, res) => {
@@ -1123,7 +1205,7 @@ app.post('/compte/connexion', async (req, res) => {
   if (limite('connexionIp', ip) || limite('connexionCompte', valeurs.email)) {
     return pageConnexion(req, res, { v: valeurs, suite, statut: 429, erreurs: { general: 'Trop de tentatives. Réessayez dans un quart d’heure.' } });
   }
-  const u = await un('SELECT id, mdp, suspendu_le FROM utilisateurs WHERE email = $1', [valeurs.email]);
+  const u = await un('SELECT id, mdp, suspendu_le, email_verifie_le FROM utilisateurs WHERE email = $1', [valeurs.email]);
   const correct = await verifierMdp(String(req.form.get('mdp') ?? ''), u?.mdp ?? FACTICE);
   if (!u || !correct) {
     // une réussite sur un autre compte ne remet jamais ces compteurs à zéro
@@ -1139,6 +1221,11 @@ app.post('/compte/connexion', async (req, res) => {
     const general = `Votre compte est suspendu depuis le ${depuis}. Motif : ${libelleMotif(d?.motif ?? 'conditions')}. ${d?.explication ?? ''}`
       + (CONTACT ? ` Pour contester cette décision, écrivez à ${CONTACT}.` : '');
     return pageConnexion(req, res, { v: valeurs, suite, statut: 403, erreurs: { general } });
+  }
+  if (!u.email_verifie_le) {
+    // seulement après le bon mot de passe : on ne devine pas qui est inscrit
+    return pageConnexion(req, res, { v: valeurs, suite, statut: 403, nonVerifie: true,
+      erreurs: { general: 'Votre adresse n’est pas encore vérifiée. Ouvrez le lien reçu par e-mail pour activer votre compte.' } });
   }
   await ouvrirSession(req, res, u.id);
   res.redirect(303, suite);
