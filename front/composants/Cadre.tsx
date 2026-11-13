@@ -1,13 +1,15 @@
 import type { ReactNode } from 'react';
-import { CircleUser, Gift, MessageCircle, Search, ShieldCheck } from 'lucide-react';
+import { Bell, CircleUser, Gift, MessageCircle, Search, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { useCompteurs } from '../compteurs';
 import type { Moi } from '../types';
 
-export type Courant = 'chercher' | 'donner' | 'messages' | 'compte' | undefined;
+export type Courant = 'chercher' | 'donner' | 'messages' | 'compte' | 'alertes' | undefined;
 
 const libelleMessages = (n: number) => (n ? `Messages, ${n} non lu${n > 1 ? 's' : ''}` : 'Messages');
+const libelleAlertes = (n: number) => (n ? `Alertes, ${n} nouvelle${n > 1 ? 's' : ''} annonce${n > 1 ? 's' : ''}` : 'Mes alertes');
 
 function Pastille({ n, className }: { n: number; className?: string }) {
   if (!n) return null;
@@ -21,6 +23,7 @@ function Pastille({ n, className }: { n: number; className?: string }) {
 // En-tête (ordinateur), barre d'onglets en bas (téléphone), pied de page.
 export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Courant; children: ReactNode }) {
   const nonLus = moi?.non_lus ?? 0;
+  const { nouveautes } = useCompteurs();
   const actif = (c: Courant) => (courant === c ? 'page' : undefined);
   const lienEntete = 'inline-flex h-11 items-center gap-2 rounded-lg px-3 font-bold text-foreground transition-colors hover:bg-accent aria-[current=page]:text-primary aria-[current=page]:underline aria-[current=page]:decoration-surligneur aria-[current=page]:decoration-4 aria-[current=page]:underline-offset-8';
   const onglets = [
@@ -37,6 +40,12 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
       <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 print:hidden">
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-3 px-4 sm:px-6">
           <a href="/" className="shrink-0 rounded-lg font-manuscrit text-xl text-primary sm:text-2xl">Seconde Classe</a>
+          {moi && (
+            <a href="/alertes" aria-current={actif('alertes')} aria-label={libelleAlertes(nouveautes)}
+              className="relative ml-auto grid size-11 place-items-center rounded-lg text-foreground hover:bg-accent aria-[current=page]:text-primary md:hidden">
+              <Bell className="size-6" aria-hidden="true" /><Pastille n={nouveautes} className="absolute top-1 right-0.5" />
+            </a>
+          )}
           {courant !== 'chercher' && (
             <form action="/" method="get" role="search" className="relative ml-4 hidden max-w-sm flex-1 lg:block">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -48,6 +57,11 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
             <a href="/messages" aria-current={actif('messages')} aria-label={libelleMessages(nonLus)} className={lienEntete}>
               <MessageCircle className="size-5" aria-hidden="true" />Messages<Pastille n={nonLus} />
             </a>
+            {moi && (
+              <a href="/alertes" aria-current={actif('alertes')} aria-label={libelleAlertes(nouveautes)} title="Mes alertes" className={lienEntete}>
+                <Bell className="size-5" aria-hidden="true" /><Pastille n={nouveautes} />
+              </a>
+            )}
             {moi?.moderateur && (
               <a href="/moderation" className={lienEntete} aria-label={`Modération${moi.a_moderer ? `, ${moi.a_moderer} signalement${moi.a_moderer > 1 ? 's' : ''} à traiter` : ''}`}>
                 <ShieldCheck className="size-5" aria-hidden="true" /><span className="hidden lg:inline">Modération</span><Pastille n={moi.a_moderer ?? 0} />

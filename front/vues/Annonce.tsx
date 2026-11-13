@@ -1,4 +1,4 @@
-import { Flag, Heart, MapPin, MessageCircle, Pencil, School, Send, ShieldCheck, Star } from 'lucide-react';
+import { Flag, MapPin, MessageCircle, Pencil, School, Send, ShieldCheck, Star } from 'lucide-react';
 import { article, CATEGORIES, MOTIFS, urlPhoto } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
@@ -8,6 +8,8 @@ import { distance, GrilleAnnonces } from '../composants/CarteAnnonce';
 import { Champ, Selecteur } from '../composants/Champ';
 import { IconeCategorie } from '../composants/IconeCategorie';
 import { Info } from '../composants/Info';
+import { BoutonAlerte, type Proposition } from '../composants/BoutonAlerte';
+import { BoutonFavori } from '../composants/BoutonFavori';
 import { Prix } from '../composants/Prix';
 import { Repli } from '../composants/Repli';
 import { useQuand } from '../horloge';
@@ -28,7 +30,7 @@ type Detail = Carte & {
   etab_commune?: string | null;
 };
 
-export function Annonce({ a, similaires, info, moi }: { a: Detail; similaires: Carte[]; info?: InfoT; moi: Moi | null }) {
+export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; similaires: Carte[]; info?: InfoT; moi: Moi | null; semblables: Proposition | null }) {
   const quand = useQuand();
   const terminee = a.statut === 'terminee';
   const categorie = CATEGORIES.find((c) => c.id === a.categorie);
@@ -103,13 +105,7 @@ export function Annonce({ a, similaires, info, moi }: { a: Detail; similaires: C
             ) : !terminee && !a.cachee && (
               <>
                 {contact}
-                <form method="post" action={`/annonces/${a.id}/favori`}>
-                  <input type="hidden" name="retour" value={`/annonces/${a.id}`} />
-                  <Button type="submit" variant="outline" size="lg" className="w-full" aria-pressed={a.favori}>
-                    <Heart className={a.favori ? 'fill-destructive text-destructive' : undefined} aria-hidden="true" />
-                    {a.favori ? 'Retirer des favoris' : 'Ajouter aux favoris'}
-                  </Button>
-                </form>
+                <BoutonFavori id={a.id} titre={a.titre} favori={a.favori} connecte={Boolean(moi)} retour={`/annonces/${a.id}`} large />
               </>
             )}
           </div>
@@ -166,10 +162,15 @@ export function Annonce({ a, similaires, info, moi }: { a: Detail; similaires: C
         </aside>
       </div>
 
-      {similaires.length > 0 && (
+      {(similaires.length > 0 || semblables) && (
         <section aria-labelledby="similaires" className="flex flex-col gap-4 pt-4">
-          <h2 id="similaires" className="text-xl font-bold">Dans la même catégorie</h2>
-          <GrilleAnnonces annonces={similaires} retour={`/annonces/${a.id}`} connecte={Boolean(moi)} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="similaires" className="text-xl font-bold">Dans la même catégorie</h2>
+            {semblables && <BoutonAlerte proposition={semblables} connecte={Boolean(moi)} retour={`/annonces/${a.id}`} libelle="Me prévenir des annonces semblables" />}
+          </div>
+          {similaires.length > 0
+            ? <GrilleAnnonces annonces={similaires} retour={`/annonces/${a.id}`} connecte={Boolean(moi)} />
+            : <p className="text-muted-foreground">Pas d’autre annonce de ce type pour l’instant.</p>}
         </section>
       )}
     </Page>

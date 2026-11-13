@@ -67,16 +67,23 @@ export const versRecherche = (p) => {
   if (p.tri !== 'recent') u.set('tri', p.tri);
   if (p.favoris) u.set('favoris', '1');
   if (p.etab) u.set('etab', p.etab);
+  if (p.alerte) u.set('alerte', p.alerte);
   if (p.page > 1) u.set('page', p.page);
   return u.toString();
 };
 
-export const decrire = (p, nomEtab) => [
+// La recherche qu'enregistre une alerte : ni page, ni tri, ni favoris, ni alerte en cours.
+export const rechercheAlerte = (p) => versRecherche({ ...p, page: 1, tri: 'recent', favoris: false, alerte: null });
+
+// Les critères d'une recherche, en mots : les puces d'une alerte et son nom proposé.
+export const criteres = (p, nomEtab) => [
   p.etab === 'mes' ? 'Mes établissements' : nomEtab,
-  p.q, CATEGORIES.find((c) => c.id === p.cat)?.nom, p.niveau,
+  p.q && `« ${p.q} »`, CATEGORIES.find((c) => c.id === p.cat)?.nom, p.niveau,
   p.type === 'don' && 'À donner', p.type === 'vente' && 'En vente', ...p.etats,
-  p.prixMax && `${p.prixMax} € maximum`, p.rayon !== 'tout' && `à ${p.rayon} km`,
-].filter(Boolean).join(', ') || 'Toutes les nouvelles annonces';
+  p.prixMax && `${p.prixMax} € maximum`, p.rayon !== 'tout' && `À ${p.rayon} km`,
+].filter(Boolean);
+
+export const decrire = (p, nomEtab) => criteres(p, nomEtab).join(', ') || 'Toutes les nouvelles annonces';
 
 // L'article devant un nom d'établissement : « du Lycée Jules Verne », « de l’École Sainte-Anne », « de la Cité scolaire ».
 export const article = (nom) => /^(lycée|lycee|collège|college|groupe|centre|institut|cours|pôle)(?=\s|$)/i.test(nom) ? 'du '

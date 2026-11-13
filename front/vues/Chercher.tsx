@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Bell, Gift, Handshake, Heart, MessageCircle, School, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
+import { BellRing, Gift, Handshake, Heart, MessageCircle, School, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { CATEGORIES, ETATS, NIVEAUX, PAR_PAGE, pluriel, versRecherche } from '../../commun.js';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
@@ -10,12 +10,18 @@ import { Page } from '../composants/Cadre';
 import { GrilleAnnonces } from '../composants/CarteAnnonce';
 import { Champ, Coche, Selecteur } from '../composants/Champ';
 import { IconeCategorie } from '../composants/IconeCategorie';
+import { BoutonAlerte, type Proposition } from '../composants/BoutonAlerte';
 import { Info } from '../composants/Info';
+import { useCompteurs } from '../compteurs';
 import type { Carte, Info as InfoT, Moi, Recherche } from '../types';
 
-type Props = { p: Recherche; annonces: Carte[]; total: number; info?: InfoT; nomEtab: string | null; moi: Moi | null };
+type Props = {
+  p: Recherche; annonces: Carte[]; total: number; info?: InfoT; nomEtab: string | null; moi: Moi | null;
+  nouveaux: number[]; alerte: { id: number; texte: string; modifiee: boolean } | null; creerAlerte: Proposition;
+};
 
-export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
+export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, alerte, creerAlerte }: Props) {
+  const compteurs = useCompteurs();
   const lien = (changements: Partial<Recherche>) => {
     const qs = versRecherche({ ...p, page: 1, ...changements });
     return qs ? `/?${qs}` : '/';
@@ -24,7 +30,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
   const situe = Boolean(moi?.situe);
   const nbFiltres = Number(p.type !== 'tout') + Number(Boolean(p.niveau)) + p.etats.length + Number(Boolean(p.prixMax));
   const pages = Math.ceil(total / PAR_PAGE);
-  const accueil = p.page === 1 && !p.q && !p.cat && !p.favoris && !p.etab && nbFiltres === 0;
+  const accueil = p.page === 1 && !p.q && !p.cat && !p.favoris && !p.etab && !p.alerte && nbFiltres === 0;
   const prefixe = `${p.favoris ? 'Favoris : ' : ''}${p.etab === 'mes' ? 'Mes établissements : ' : nomEtab ? `${nomEtab} : ` : ''}`;
 
   // Les filtres s'appliquent dès qu'on les change (évènement « change » natif : pas à chaque touche).
@@ -57,6 +63,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
       {p.cat && <input type="hidden" name="cat" value={p.cat} />}
       {p.favoris && <input type="hidden" name="favoris" value="1" />}
       {p.etab && <input type="hidden" name="etab" value={p.etab} />}
+      {p.alerte && <input type="hidden" name="alerte" value={p.alerte} />}
       <Button type="submit" size="lg"><Search aria-hidden="true" />Chercher</Button>
     </form>
   );
@@ -112,16 +119,33 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
         )}
         <a href={lien({ favoris: !p.favoris })} aria-current={p.favoris ? 'true' : undefined}
           className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'aria-[current=true]:border-primary aria-[current=true]:bg-primary/10')}>
-          <Heart aria-hidden="true" />{moi ? `Mes favoris (${moi.nb_favoris})` : 'Mes favoris'}
+          <Heart aria-hidden="true" />{moi ? `Mes favoris (${compteurs.favoris})` : 'Mes favoris'}
         </a>
-        <form method="post" action="/alertes">
-          <input type="hidden" name="recherche" value={versRecherche({ ...p, page: 1, tri: 'recent', favoris: false })} />
-          <input type="hidden" name="retour" value={retour} />
-          <Button type="submit" variant="outline" size="sm"><Bell aria-hidden="true" />Créer une alerte</Button>
-        </form>
+        <BoutonAlerte proposition={creerAlerte} connecte={Boolean(moi)} retour={retour} />
       </div>
 
       <Info info={info} />
+      {alerte && (
+        <section aria-label="Alerte ouverte" className="flex flex-col gap-3 rounded-2xl border border-primary/30 bg-primary/5 p-4 sm:flex-row sm:items-center">
+          <BellRing className="size-5 shrink-0 text-primary" aria-hidden="true" />
+          <div className="flex-1">
+            <p className="font-bold">{`Alerte : ${alerte.texte}`}</p>
+            <p className="text-sm text-muted-foreground">
+              {nouveaux.length
+                ? `${nouveaux.length} nouvelle${nouveaux.length > 1 ? 's' : ''} annonce${nouveaux.length > 1 ? 's' : ''} depuis votre dernière visite, marquée${nouveaux.length > 1 ? 's' : ''} « Nouveau ».`
+                : 'Rien de nouveau depuis votre dernière visite.'}
+              {alerte.modifiee && ' Vous avez changé la recherche : vous pouvez enregistrer ces critères dans l’alerte.'}
+            </p>
+          </div>
+          {alerte.modifiee && (
+            <form method="post" action={`/alertes/${alerte.id}/criteres`}>
+              <input type="hidden" name="recherche" value={creerAlerte.recherche} />
+              <Button type="submit" size="sm">Enregistrer ces critères</Button>
+            </form>
+          )}
+          <a href={`/alertes#alerte-${alerte.id}`} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>Mes alertes</a>
+        </section>
+      )}
 
       <div className="flex flex-col gap-6 md:flex-row md:items-start">
         {/* Sur téléphone, les filtres se déplient par une case à cocher (CSS seul : rien ne bouge à l'hydratation) ; toujours visibles sur ordinateur. */}
@@ -171,17 +195,18 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
             </ul>
           )}
           {annonces.length > 0 ? (
-            <GrilleAnnonces annonces={annonces} retour={retour} connecte={Boolean(moi)} className="md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3" />
+            <GrilleAnnonces annonces={annonces} retour={retour} connecte={Boolean(moi)} nouveaux={nouveaux} className="md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3" />
           ) : (
             <Empty className="rounded-2xl border border-solid bg-card py-14">
               <EmptyHeader>
                 <EmptyMedia variant="icon"><Search aria-hidden="true" /></EmptyMedia>
                 <EmptyTitle className="text-xl font-bold">Aucune annonce pour cette recherche</EmptyTitle>
                 <EmptyDescription className="text-base">
-                  Élargissez vos filtres, ou créez une alerte : les nouveaux objets apparaîtront dans votre compte.
+                  Élargissez vos filtres, ou créez une alerte : vous serez prévenu dès qu’un objet correspondant sera déposé.
                 </EmptyDescription>
               </EmptyHeader>
-              <EmptyContent>
+              <EmptyContent className="flex-row flex-wrap justify-center">
+                <BoutonAlerte proposition={creerAlerte} connecte={Boolean(moi)} retour={retour} taille="default" />
                 <a href="/" className={buttonVariants({ variant: 'outline' })}>Effacer les filtres</a>
               </EmptyContent>
             </Empty>

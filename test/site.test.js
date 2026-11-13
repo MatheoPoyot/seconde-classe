@@ -36,12 +36,16 @@ if (!url) {
   const ECOLES = [ecole('0440022K', 'Lycée Jules Verne', 'Lycée', 'Nantes'), ecole('0440001A', 'Collège Anne de Bretagne', 'Collège', 'Nantes'),
     ecole('0440002B', 'École Sainte-Anne', 'Ecole', 'Nantes'), ecole('0440003C', 'Collège Victor Hugo', 'Collège', 'Nantes')];
   const sansAccent = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  let appelsAnnuaire = 0;
   const annuaire = createServer((req, res) => {
+    appelsAnnuaire++;
     const where = new URL(req.url, 'http://x').searchParams.get('where') ?? '';
     const uai = where.match(/identifiant_de_l_etablissement="(\w+)"/)?.[1];
-    const nom = where.match(/search\(nom_etablissement, "([^"]*)"\)/)?.[1];
-    if (nom === 'panne') { res.statusCode = 500; return res.end(); }
-    const results = ECOLES.filter((e) => (uai ? e.identifiant_de_l_etablissement === uai : sansAccent(e.nom_etablissement).includes(sansAccent(nom ?? '-'))));
+    // chaque mot cherché dans le nom ou la commune, complété comme le fait l'annuaire (« ver » trouve Verne)
+    const mots = [...where.matchAll(/search\(nom_etablissement, "([^"]*)"\)/g)].map((m) => m[1]);
+    if (mots.includes('panne')) { res.statusCode = 500; return res.end(); }
+    const correspond = (e) => mots.length > 0 && mots.every((m) => sansAccent(`${e.nom_etablissement} ${e.nom_commune}`).split(/[\s-]+/).some((w) => w.startsWith(m)));
+    const results = ECOLES.filter((e) => (uai ? e.identifiant_de_l_etablissement === uai : correspond(e)));
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ total_count: results.length, results }));
   }).listen(0, '127.0.0.1');
@@ -72,7 +76,7 @@ if (!url) {
 
   test('migrations : rejouées sans effet', async () => {
     await migrer(db);
-    assert.equal(await compter('migrations.jouees'), 4);
+    assert.equal(await compter('migrations.jouees'), 5);
   });
 
   test('une adresse IPv6 compte pour tout son /64', () => {
@@ -177,6 +181,14 @@ if (!url) {
     assert.match(r.lieu, /^\/compte\?suite=/);
     r = await noe(`/annonces/${calc}/favori`, form({ retour: '//ailleurs.fr' }));
     assert.equal(r.lieu, `/#a-${calc}`, 'pas de redirection vers un autre site');
+    // depuis le front (fetch), la réponse est du JSON : la page ne se recharge pas
+    const json = { accept: 'application/json' };
+    r = await noe(`/annonces/${manuel}/favori`, form({}), json);
+    assert.deepEqual(JSON.parse(r.page), { favori: true, nb_favoris: 1 });
+    assert.deepEqual(JSON.parse((await noe(`/annonces/${manuel}/favori`, form({}), json)).page), { favori: false, nb_favoris: 0 });
+    r = await anonyme(`/annonces/${manuel}/favori`, form({ retour: '/?q=manuel' }), json);
+    assert.equal(r.statut, 401);
+    assert.deepEqual(JSON.parse(r.page), { connexion: '/compte?suite=%2F%3Fq%3Dmanuel' });
 
     // messages
     r = await noe(`/annonces/${calc}/contacter`, form({ texte: 'Bonjour, toujours disponible ?' }));
@@ -214,11 +226,11 @@ if (!url) {
     r = await noe(`/annonces/${calc}/signaler`, form({ motif: 'arnaque' }));
     assert.equal(r.lieu, `/annonces/${calc}?info=signalement`);
     assert.equal(await compter('signalements'), 1);
-    r = await noe('/alertes', form({ recherche: 'q=cahier', retour: '/' }));
+    r = await noe('/alertes', form({ recherche: 'q=cahier', retour: '/?q=cahier' }));
     assert.equal(r.lieu, '/?q=cahier&info=alerte');
     await ines('/donner', form({ mode: 'don', titre: 'Lot de cahiers neufs', categorie: 'cahiers', niveau: 'Primaire',
       etat: 'Neuf', description: 'Dix cahiers.', ville: 'Nantes', remise: 'École' }));
-    assert.match((await noe('/compte')).page, /1 nouvelle/);
+    assert.match((await noe('/alertes')).page, /1 nouvelle annonce/);
 
     // vendu : sort de la recherche
     await ines(`/annonces/${calc}/statut`, form({ statut: 'terminee' }));
@@ -277,13 +289,28 @@ if (!url) {
     await inscrire(sam, 'Sam', 'sam@exemple.fr', 'motdepasse7');
 
     // chercher son établissement dans l'annuaire, puis l'ajouter
-    let r = await zoe('/compte?etab_nom=jules+verne&etab_ville=Nantes');
+    let r = await zoe('/compte?etab=jules+ver+nantes');
     assert.match(r.page, /Lycée Jules Verne/);
     assert.match(r.page, /etablissements\/0440022K\/rejoindre/);
-    assert.match((await zoe('/compte?etab_nom=panne')).page, /ne répond pas/);
+    assert.match((await zoe('/compte?etab=panne')).page, /ne répond pas/);
     r = await zoe('/etablissements/0440022K/rejoindre', form({ retour: '/compte' }));
     assert.equal(r.lieu, '/compte?info=rejoint');
     await ali('/etablissements/0440022K/rejoindre', form({}));
+
+    // suggestions pendant la frappe : 3 lettres au moins, plusieurs mots, celles où des familles sont inscrites d'abord
+    const suggestions = async (qui, saisie) => JSON.parse((await qui(`/etablissements/suggestions?q=${encodeURIComponent(saisie)}`, undefined, { accept: 'application/json' })).page);
+    assert.deepEqual(await suggestions(sam, 'ju'), { etablissements: [] });
+    let s = (await suggestions(sam, 'coll nant')).etablissements;
+    assert.deepEqual(s.map((e) => e.nom), ['Collège Anne de Bretagne', 'Collège Victor Hugo']);
+    s = (await suggestions(sam, 'nantes')).etablissements;
+    assert.equal(s[0].nom, 'Lycée Jules Verne', 'les établissements où des familles sont inscrites d’abord');
+    assert.equal(s[0].familles, 2);
+    assert.equal((await suggestions(zoe, 'jules nantes')).etablissements[0].suivi, true);
+    const appels = appelsAnnuaire;
+    await suggestions(sam, 'Coll  NANT');
+    assert.equal(appelsAnnuaire, appels, 'la même recherche sort du cache, sans rappeler l’annuaire');
+    r = await anonyme('/etablissements/suggestions?q=nantes', undefined, { accept: 'application/json' });
+    assert.equal(r.statut, 401);
     assert.match((await zoe('/compte')).page, /Lycée Jules Verne \(Nantes\)/);
     // trois établissements au plus, et jamais un code inventé
     for (const uai of ['0440001A', '0440002B']) await zoe(`/etablissements/${uai}/rejoindre`, form({}));
@@ -466,5 +493,77 @@ if (!url) {
     assert.ok(json.journal_identification.some((j) => j.operation === 'inscription' && j.ip));
     assert.doesNotMatch(JSON.stringify(json), /max@exemple\.fr|modo@exemple\.fr/, 'jamais l’adresse des autres');
     assert.equal((await anonyme('/compte/export')).statut, 303);
+  });
+
+  test('alertes', async () => {
+    const pia = visiteur(), leo = visiteur();
+    await inscrire(pia, 'Pia', 'pia@exemple.fr', 'motdepasse1');
+    await inscrire(leo, 'Léo', 'leo@exemple.fr', 'motdepasse2');
+    const json = { accept: 'application/json' };
+    const creer = (recherche, nom) => pia('/alertes', form({ recherche, ...(nom && { nom }) }), json);
+
+    // créer depuis le front : une même recherche n'est suivie qu'une fois
+    let r = await creer('cat=calculatrices&niveau=Lyc%C3%A9e&page=3&tri=prix');
+    const { alerte } = JSON.parse(r.page);
+    assert.equal(alerte.texte, 'Calculatrices, Lycée');
+    r = await creer('niveau=Lyc%C3%A9e&cat=calculatrices', 'Autre nom');
+    assert.deepEqual(JSON.parse(r.page), { alerte, existait: true });
+    assert.equal(await compterOu('alertes', `recherche = 'cat=calculatrices&niveau=Lyc%C3%A9e'`), 1);
+
+    // 20 alertes au plus, avec un vrai message
+    const idPia = (await db.query(`SELECT id FROM utilisateurs WHERE email = 'pia@exemple.fr'`)).rows[0].id;
+    await db.query(`INSERT INTO alertes (utilisateur_id, recherche, texte) SELECT $1, 'q=essai' || n, 'Essai' FROM generate_series(1, 19) n`, [idPia]);
+    r = await creer('cat=livres');
+    assert.equal(r.statut, 409);
+    assert.match(JSON.parse(r.page).erreur, /déjà 20 alertes/);
+    assert.equal((await pia('/alertes', form({ recherche: 'cat=livres', retour: '/?cat=livres' }))).lieu, '/?cat=livres&info=alertes-max');
+    await db.query(`DELETE FROM alertes WHERE utilisateur_id = $1 AND recherche LIKE 'q=essai%'`, [idPia]);
+
+    // une annonce publiée par un autre membre, et qui correspond, arrive dans l'alerte ; pas les autres
+    const deposer = (qui, titre, categorie, niveau) => qui('/donner', form({ mode: 'don', titre, categorie, niveau, etat: 'Bon état',
+      description: 'Bon état général.', ville: 'Nantes', remise: 'Devant le lycée' }));
+    await deposer(leo, 'Calculatrice graphique Numworks', 'calculatrices', 'Terminale');
+    await deposer(leo, 'Dictionnaire de latin', 'livres', 'Lycée');
+    await deposer(pia, 'Calculatrice Casio de Pia', 'calculatrices', 'Lycée');
+    const resultats = (await db.query(`SELECT a.titre FROM alertes_resultats ar JOIN annonces a ON a.id = ar.annonce_id WHERE ar.alerte_id = $1`, [alerte.id])).rows;
+    assert.deepEqual(resultats.map((x) => x.titre), ['Calculatrice graphique Numworks'], '« Lycée » trouve aussi la Terminale ; jamais sa propre annonce');
+
+    // la cloche, la page Mes alertes, puis le badge « Nouveau » à l'ouverture
+    assert.match((await pia('/')).page, /aria-label="Alertes, 1 nouvelle annonce"/);
+    r = await pia('/alertes');
+    assert.match(r.page, /Calculatrices, Lycée/);
+    assert.match(r.page, /Calculatrice graphique Numworks/);
+    r = await pia(`/?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`);
+    assert.match(r.page, />Nouveau</);
+    assert.match(r.page, /1 nouvelle annonce depuis votre dernière visite/);
+    assert.doesNotMatch(r.page, /aria-label="Alertes, 1 nouvelle annonce"/, 'la cloche se vide une fois l’alerte ouverte');
+    assert.doesNotMatch((await pia(`/?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`)).page, />Nouveau</);
+    assert.equal((await leo(`/?alerte=${alerte.id}`)).statut, 200, 'l’alerte d’une autre ne s’ouvre pas');
+    assert.doesNotMatch((await leo(`/?alerte=${alerte.id}`)).page, /Alerte ouverte/);
+
+    // en pause : plus rien n'arrive ; reprendre, renommer, changer les critères, supprimer
+    assert.equal((await pia(`/alertes/${alerte.id}/pause`, form({}))).lieu, `/alertes?info=alerte-modifiee#alerte-${alerte.id}`);
+    await deposer(leo, 'Calculatrice TI-83', 'calculatrices', 'Seconde');
+    assert.equal(await compterOu('alertes_resultats', 'alerte_id = $1', [alerte.id]), 1);
+    assert.match((await pia('/alertes')).page, /En pause/);
+    await pia(`/alertes/${alerte.id}/pause`, form({}));
+    await pia(`/alertes/${alerte.id}/renommer`, form({ nom: 'Calculatrices du lycée' }));
+    await pia(`/alertes/${alerte.id}/criteres`, form({ recherche: 'cat=calculatrices' }));
+    assert.deepEqual((await db.query('SELECT texte, recherche, active FROM alertes WHERE id = $1', [alerte.id])).rows[0],
+      { texte: 'Calculatrices du lycée', recherche: 'cat=calculatrices', active: true });
+    assert.match((await pia(`/?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`)).page, /Enregistrer ces critères/);
+
+    // depuis une annonce : « Me prévenir des annonces semblables » ; depuis un établissement suivi : ses annonces
+    const dico = (await db.query(`SELECT id FROM annonces WHERE titre = 'Dictionnaire de latin'`)).rows[0].id;
+    assert.match((await pia(`/annonces/${dico}`)).page, /Me prévenir des annonces semblables/);
+    assert.match((await pia(`/annonces/${dico}`)).page, /name="recherche" value="cat=livres&amp;niveau=Lyc%C3%A9e"/);
+
+    // purge : les résultats vus depuis plus de 90 jours
+    await db.query(`UPDATE alertes_resultats SET vu = true, trouve_le = now() - interval '100 days' WHERE alerte_id = $1`, [alerte.id]);
+    const { purger } = await import('../server.js');
+    await purger();
+    assert.equal(await compterOu('alertes_resultats', 'alerte_id = $1', [alerte.id]), 0);
+    assert.equal((await pia(`/alertes/${alerte.id}/supprimer`, form({}))).lieu, '/alertes');
+    assert.equal(await compterOu('alertes', 'id = $1', [alerte.id]), 0);
   });
 }

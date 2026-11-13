@@ -8,14 +8,15 @@ type Variante = 'default' | 'outline' | 'ghost' | 'link' | 'destructive';
 
 // Sans JavaScript (et avant l'hydratation) : un <details> qui déplie le formulaire.
 // Avec JavaScript : le même formulaire dans une fenêtre.
-export function Repli({ declencheur, titre, description, ouvert = false, variante = 'outline', className, children }: {
-  declencheur: ReactNode; titre: string; description?: ReactNode; ouvert?: boolean; variante?: Variante; className?: string; children: ReactNode;
+export function Repli({ declencheur, titre, description, ouvert = false, variante = 'outline', taille = 'default', className, children }: {
+  declencheur: ReactNode; titre: string; description?: ReactNode; ouvert?: boolean; variante?: Variante; taille?: 'default' | 'sm';
+  className?: string; children: ReactNode;
 }) {
   const monte = useMonte();
   if (!monte) {
     return (
       <details open={ouvert} className={cn('group w-full', className)}>
-        <summary className={cn(buttonVariants({ variant: variante }), 'w-full')}>{declencheur}</summary>
+        <summary className={cn(buttonVariants({ variant: variante, size: taille }), 'w-full')}>{declencheur}</summary>
         <div className="mt-4 flex flex-col gap-4 rounded-xl border bg-card p-4">
           <p className="font-bold">{titre}</p>
           {description && <p className="text-muted-foreground">{description}</p>}
@@ -27,7 +28,7 @@ export function Repli({ declencheur, titre, description, ouvert = false, variant
   return (
     <Dialog defaultOpen={ouvert}>
       <DialogTrigger asChild>
-        <Button variant={variante} className={cn('w-full', className)}>{declencheur}</Button>
+        <Button variant={variante} size={taille} className={cn('w-full', className)}>{declencheur}</Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

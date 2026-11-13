@@ -1,17 +1,19 @@
-import { Heart, MapPin } from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { urlPhoto } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { useQuand } from '../horloge';
 import type { Carte } from '../types';
+import { BoutonFavori } from './BoutonFavori';
 import { IconeCategorie } from './IconeCategorie';
 import { Prix } from './Prix';
 
 export const distance = (km: string | null) => (km == null ? null : Number(km) < 1 ? 'à moins d’1 km' : `à ${km} km`);
 
-// Une annonce dans une grille. Toute la carte mène à l'annonce ; le cœur est un formulaire à part.
+// Une annonce dans une grille. Toute la carte mène à l'annonce ; le cœur est un bouton à part.
 // `photo` : une adresse locale (blob:) pour l'aperçu pendant le dépôt.
-export function CarteAnnonce({ a, retour, connecte, photo }: { a: Carte; retour: string; connecte: boolean; photo?: string }) {
+// `nouveau` : arrivée depuis la dernière visite d'une alerte.
+export function CarteAnnonce({ a, retour, connecte, photo, nouveau = false }: { a: Carte; retour: string; connecte: boolean; photo?: string; nouveau?: boolean }) {
   const quand = useQuand();
   const lieu = [a.ville, distance(a.km)].filter(Boolean).join(', ');
   return (
@@ -24,7 +26,10 @@ export function CarteAnnonce({ a, retour, connecte, photo }: { a: Carte; retour:
             <IconeCategorie id={a.categorie} className="size-16" strokeWidth={1.25} />
           </div>
         )}
-        {a.statut === 'reservee' && <Badge variant="outline" className="absolute top-2 left-2">Réservé</Badge>}
+        <div className="absolute top-2 left-2 flex flex-col items-start gap-1">
+          {nouveau && <Badge variant="secondary">Nouveau</Badge>}
+          {a.statut === 'reservee' && <Badge variant="outline">Réservé</Badge>}
+        </div>
       </div>
       <div className="flex flex-1 flex-col gap-1 p-3">
         <Prix mode={a.mode} prix={a.prix} />
@@ -37,27 +42,17 @@ export function CarteAnnonce({ a, retour, connecte, photo }: { a: Carte; retour:
           <span>{`${lieu} · ${quand(a.cree_le)}`}</span>
         </p>
       </div>
-      {!a.mien && (
-        <form method="post" action={`/annonces/${a.id}/favori`} className="absolute top-2 right-2 z-10">
-          <input type="hidden" name="retour" value={retour} />
-          <button
-            type="submit"
-            aria-pressed={a.favori}
-            aria-label={`${a.favori ? 'Retirer des favoris' : connecte ? 'Ajouter aux favoris' : 'Se connecter pour ajouter aux favoris'} : ${a.titre}`}
-            className="grid size-11 place-items-center rounded-full bg-card/95 text-foreground shadow-sm transition-colors hover:text-destructive focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-          >
-            <Heart className={a.favori ? 'size-5 fill-destructive text-destructive' : 'size-5'} aria-hidden="true" />
-          </button>
-        </form>
-      )}
+      {!a.mien && <BoutonFavori id={a.id} titre={a.titre} favori={a.favori} connecte={connecte} retour={retour} />}
     </article>
   );
 }
 
-export function GrilleAnnonces({ annonces, retour, connecte, className }: { annonces: Carte[]; retour: string; connecte: boolean; className?: string }) {
+export function GrilleAnnonces({ annonces, retour, connecte, className, nouveaux = [] }: {
+  annonces: Carte[]; retour: string; connecte: boolean; className?: string; nouveaux?: number[];
+}) {
   return (
     <div className={cn('grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4', className)}>
-      {annonces.map((a) => <CarteAnnonce key={a.id} a={a} retour={retour} connecte={connecte} />)}
+      {annonces.map((a) => <CarteAnnonce key={a.id} a={a} retour={retour} connecte={connecte} nouveau={nouveaux.includes(a.id)} />)}
     </div>
   );
 }
