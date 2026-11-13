@@ -41,8 +41,11 @@ const INFOS = new Map(Object.entries({
   signalement: ['Merci. Nous allons vérifier cette annonce.'],
   avis: ['Merci, votre avis est publié.'],
   profil: ['Votre profil est enregistré.'],
-  bienvenue: ['Votre compte est créé. Indiquez votre ville pour voir les annonces autour de vous.'],
+  bienvenue: ['Votre compte est créé. Indiquez votre ville et l’établissement de vos enfants pour voir les annonces qui vous concernent.'],
   'compte-supprime': ['Votre compte est supprimé.'],
+  rejoint: ['Établissement ajouté. Vous voyez maintenant les annonces de ses familles.'],
+  'trop-etablissements': ['Vous suivez déjà 3 établissements. Retirez-en un pour en ajouter un autre.', 'erreur'],
+  annuaire: ['L’annuaire de l’Éducation nationale ne répond pas. Réessayez dans un instant.', 'erreur'],
   trop: ['Vous avez fait trop d’envois en peu de temps. Réessayez dans quelques minutes.', 'erreur'],
 }));
 const info = (req) => INFOS.get(req.query.info);
@@ -67,6 +70,7 @@ const LIMITES = {
   message: [30, 10 * MINUTE],
   annonce: [20, 24 * 60 * MINUTE],
   signalement: [10, 60 * MINUTE],
+  annuaire: [30, 10 * MINUTE], // recherches dans l'annuaire des établissements (service extérieur)
 };
 // shortcut: compteurs en mémoire, propres à un seul processus et remis à zéro au redémarrage ; passer à la base si plusieurs instances.
 const compteurs = new Map();
@@ -103,6 +107,8 @@ export function lireRecherche(p) {
     prixMax: prixMax && Number(prixMax) >= 0 && Number.isFinite(Number(prixMax)) ? String(Number(prixMax)) : '',
     tri: parmi(p.tri, ['prix', 'proche']) ?? 'recent',
     favoris: p.favoris === '1',
+    // « mes » : les établissements que je suis ; sinon le code UAI d'un établissement
+    etab: p.etab === 'mes' || (typeof p.etab === 'string' && UAI.test(p.etab)) ? p.etab : '',
     page: Math.min(1000, Math.max(1, parseInt(p.page, 10) || 1)),
   };
 }
@@ -117,7 +123,7 @@ function annoncesSql(r, moi) {
   }
   const favori = moi ? `EXISTS (SELECT 1 FROM favoris f WHERE f.annonce_id = a.id AND f.utilisateur_id = ${r.$(moi.id)})` : 'false';
   return `SELECT a.id, a.vendeur_id, a.titre, a.mode, a.prix, a.categorie, a.niveau, a.etat, a.description, a.ville,
-      a.remise, a.statut, a.recherche, a.cree_le, extract(epoch FROM a.photo_maj)::bigint AS photo_v, ${km} AS km, ${favori} AS favori
+      a.remise, a.statut, a.recherche, a.uai, a.cree_le, extract(epoch FROM a.photo_maj)::bigint AS photo_v, ${km} AS km, ${favori} AS favori
     FROM annonces a`;
 }
 
@@ -131,6 +137,8 @@ function filtres(r, p, moi) {
   if (p.prixMax) w.push(`(a.mode = 'don' OR a.prix <= ${r.$(p.prixMax)})`);
   if (p.rayon !== 'tout' && moi?.lat != null) w.push(`a.km <= ${r.$(p.rayon)}`);
   if (p.favoris) w.push('a.favori');
+  if (p.etab === 'mes') w.push(`a.uai IN (SELECT uai FROM membres_etablissements WHERE utilisateur_id = ${r.$(moi?.id ?? 0)})`);
+  else if (p.etab) w.push(`a.uai = ${r.$(p.etab)}`);
   return w;
 }
 
@@ -152,6 +160,39 @@ async function geocoder(ville) {
     return undefined;
   }
 }
+
+// L'annuaire ouvert de l'Éducation nationale (data.education.gouv.fr). ANNUAIRE_URL ne sert qu'aux tests.
+const ANNUAIRE = process.env.ANNUAIRE_URL
+  ?? 'https://data.education.gouv.fr/api/explore/v2.1/catalog/datasets/fr-en-annuaire-education/records';
+const UAI = /^[0-9]{7}[A-Z]$/;
+const MAX_ETABLISSEMENTS = 3;
+// Un guillemet ou une barre oblique inverse ferait sortir le texte de la chaîne de la requête ODSQL.
+const odsql = (s) => s.replace(/["\\]/g, ' ').trim();
+
+// Renvoie au plus 10 établissements ouverts, ou undefined si l'annuaire ne répond pas.
+async function annuaire(condition) {
+  try {
+    const params = new URLSearchParams({
+      where: `${condition} AND etat="OUVERT"`,
+      select: 'identifiant_de_l_etablissement,nom_etablissement,type_etablissement,nom_commune,latitude,longitude',
+      order_by: 'nom_etablissement',
+      limit: '10',
+    });
+    const reponse = await fetch(`${ANNUAIRE}?${params}`, { signal: AbortSignal.timeout(4000) });
+    if (!reponse.ok) return undefined;
+    return (await reponse.json()).results.map((e) => ({
+      uai: e.identifiant_de_l_etablissement, nom: e.nom_etablissement, type: e.type_etablissement,
+      commune: e.nom_commune, lat: e.latitude ?? null, lon: e.longitude ?? null,
+    }));
+  } catch {
+    return undefined;
+  }
+}
+const chercherEtablissements = (nom, ville) =>
+  annuaire(`search(nom_etablissement, "${odsql(nom)}")${odsql(ville) ? ` AND search(nom_commune, "${odsql(ville)}")` : ''}`);
+
+const mesEtablissements = (utilisateur) => q(`SELECT e.uai, e.nom, e.commune FROM membres_etablissements m
+  JOIN etablissements e USING (uai) WHERE m.utilisateur_id = $1 ORDER BY e.nom`, [utilisateur]);
 
 sharp.cache(false);
 // Vérifie le contenu du fichier, puis le réencode : métadonnées (dont la position GPS) effacées, taille réduite.
@@ -239,7 +280,8 @@ app.use(async (req, res, next) => {
   if (jeton) {
     req.moi = await un(`SELECT u.id, u.prenom, u.ville, u.lat, u.lon,
         (SELECT count(*)::int FROM conversations c WHERE (c.acheteur_id = u.id AND c.non_lu_acheteur) OR (c.vendeur_id = u.id AND c.non_lu_vendeur)) AS non_lus,
-        (SELECT count(*)::int FROM favoris f WHERE f.utilisateur_id = u.id) AS nb_favoris
+        (SELECT count(*)::int FROM favoris f WHERE f.utilisateur_id = u.id) AS nb_favoris,
+        (SELECT count(*)::int FROM membres_etablissements m WHERE m.utilisateur_id = u.id) AS nb_etablissements
       FROM sessions s JOIN utilisateurs u ON u.id = s.utilisateur_id WHERE s.jeton = $1 AND s.expire_le > now()`, [sha(jeton)]);
   }
   // une page personnelle ne doit pas réapparaître avec le bouton Retour sur un ordinateur partagé
@@ -278,9 +320,20 @@ app.use(async (req, res, next) => {
 });
 
 app.param('id', (req, res, next, id) => (/^\d{1,9}$/.test(id) ? next() : next('route')));
+app.param('uai', (req, res, next, uai) => (UAI.test(uai) ? next() : next('route')));
 
-function rendre(req, res, { titre, courant, contenu, statut = 200 }) {
-  res.status(statut).type('html').send(String(v.page({ titre, moi: req.moi, courant, contenu })));
+// Adresse complète du site, pour les liens partagés et les aperçus (Nginx transmet Host et le protocole).
+const origine = (req) => `${req.protocol}://${req.get('host')}`;
+
+function rendre(req, res, { titre, courant, contenu, statut = 200, partage = {} }) {
+  const apercu = {
+    titre: titre ?? 'Seconde Classe',
+    description: 'Les familles donnent ou revendent leurs fournitures scolaires près de chez vous. Vos fournitures méritent une seconde rentrée.',
+    image: '/static/partage.png',
+    ...partage,
+  };
+  apercu.image = origine(req) + apercu.image;
+  res.status(statut).type('html').send(String(v.page({ titre, moi: req.moi, courant, contenu, apercu })));
 }
 const pasTrouve = (req, res) =>
   rendre(req, res, { titre: 'Page introuvable', statut: 404, contenu: v.erreur('Page introuvable', 'Cette page n’existe pas, ou l’annonce a été retirée.') });
@@ -295,11 +348,16 @@ function connecte(req, res, next) {
 
 app.get('/', async (req, res) => {
   const p = lireRecherche(req.query);
-  if (p.favoris && !req.moi) return connecte(req, res);
+  // les favoris et les annonces d'une école ne se voient qu'une fois connecté
+  if ((p.favoris || p.etab) && !req.moi) return connecte(req, res);
+  const nomEtab = p.etab && p.etab !== 'mes' ? (await un('SELECT nom FROM etablissements WHERE uai = $1', [p.etab]))?.nom : null;
   const r = requete();
   const annonces = await q(`SELECT a.*, count(*) OVER ()::int AS total FROM (${annoncesSql(r, req.moi)}) a
     WHERE ${filtres(r, p, req.moi).join(' AND ')} ORDER BY ${TRIS[p.tri]} LIMIT ${PAR_PAGE} OFFSET ${(p.page - 1) * PAR_PAGE}`, r.args);
-  rendre(req, res, { courant: 'chercher', contenu: v.chercher({ p, moi: req.moi, annonces, total: annonces[0]?.total ?? 0, info: info(req) }) });
+  rendre(req, res, {
+    courant: 'chercher',
+    contenu: v.chercher({ p, moi: req.moi, annonces, total: annonces[0]?.total ?? 0, info: info(req), nomEtab }),
+  });
 });
 
 app.get('/annonces/:id', async (req, res) => {
@@ -308,13 +366,22 @@ app.get('/annonces/:id', async (req, res) => {
   const a = await un(`SELECT a.*, u.prenom AS vendeur_prenom, extract(year FROM u.cree_le)::int AS vendeur_depuis,
       (SELECT round(avg(note), 1) FROM avis WHERE cible_id = u.id) AS vendeur_note,
       (SELECT count(*)::int FROM avis WHERE cible_id = u.id) AS vendeur_avis,
-      ${moi ? `(SELECT c.id FROM conversations c WHERE c.annonce_id = a.id AND c.acheteur_id = ${r.$(moi.id)})` : 'NULL'} AS conv_id
-    FROM (${annoncesSql(r, moi)}) a JOIN utilisateurs u ON u.id = a.vendeur_id WHERE a.id = ${r.$(req.params.id)}`, r.args);
+      ${moi ? `(SELECT c.id FROM conversations c WHERE c.annonce_id = a.id AND c.acheteur_id = ${r.$(moi.id)})` : 'NULL'} AS conv_id,
+      e.nom AS etab_nom, e.commune AS etab_commune
+    FROM (${annoncesSql(r, moi)}) a JOIN utilisateurs u ON u.id = a.vendeur_id LEFT JOIN etablissements e ON e.uai = a.uai
+    WHERE a.id = ${r.$(req.params.id)}`, r.args);
   if (!a) return pasTrouve(req, res);
   const r2 = requete();
   const similaires = await q(`SELECT * FROM (${annoncesSql(r2, moi)}) a WHERE a.categorie = ${r2.$(a.categorie)}
     AND a.id <> ${r2.$(a.id)} AND a.statut <> 'terminee' ORDER BY a.cree_le DESC LIMIT 4`, r2.args);
-  rendre(req, res, { titre: a.titre, courant: 'chercher', contenu: v.annonce({ a, moi, similaires, info: info(req) }) });
+  rendre(req, res, {
+    titre: a.titre, courant: 'chercher', contenu: v.annonce({ a, moi, similaires, info: info(req) }),
+    // l'aperçu d'un lien partagé ne montre ni l'école ni le lieu de remise
+    partage: {
+      description: `${v.prixTexte(a.mode, a.prix)} · ${a.ville}. ${a.description.slice(0, 150)}`,
+      ...(a.photo_v && { image: v.urlPhoto(a, 'mini') }),
+    },
+  });
 });
 
 app.get('/annonces/:id/photo', async (req, res) => {
@@ -383,8 +450,9 @@ app.post('/annonces/:id/supprimer', connecte, async (req, res) => {
 app.post('/alertes', connecte, async (req, res) => {
   const p = lireRecherche(parse(String(req.form.get('recherche') ?? '')));
   const recherche = v.versRecherche({ ...p, page: 1, tri: 'recent', favoris: false });
+  const nomEtab = p.etab && p.etab !== 'mes' ? (await un('SELECT nom FROM etablissements WHERE uai = $1', [p.etab]))?.nom : null;
   await db.query(`INSERT INTO alertes (utilisateur_id, recherche, texte)
-    SELECT $1, $2, $3 WHERE (SELECT count(*) FROM alertes WHERE utilisateur_id = $1) < 20`, [req.moi.id, recherche, v.decrire(p)]);
+    SELECT $1, $2, $3 WHERE (SELECT count(*) FROM alertes WHERE utilisateur_id = $1) < 20`, [req.moi.id, recherche, v.decrire(p, nomEtab)]);
   res.redirect(303, `/?${recherche ? recherche + '&' : ''}info=alerte`);
 });
 
@@ -401,13 +469,18 @@ app.post('/alertes/:id/supprimer', connecte, async (req, res) => {
 
 // ——— Donner ———
 
-async function pageDonner(req, res, f, erreurs, statut = 200, photoPerdue = false) {
+async function pageDonner(req, res, f, erreurs, statut = 200, photoPerdue = false, etablissements) {
   const { n } = await un('SELECT count(*)::int AS n FROM annonces WHERE vendeur_id = $1', [req.moi.id]);
-  rendre(req, res, { titre: 'Donner', courant: 'donner', statut, contenu: v.donner({ f, erreurs, nbMes: n, photoPerdue }) });
+  etablissements ??= await mesEtablissements(req.moi.id);
+  rendre(req, res, { titre: 'Donner', courant: 'donner', statut, contenu: v.donner({ f, erreurs, nbMes: n, photoPerdue, etablissements }) });
 }
 
 app.get('/donner', connecte, async (req, res) => {
-  if (req.query.modifier === undefined) return pageDonner(req, res, { ville: req.moi.ville ?? '' }, {});
+  if (req.query.modifier === undefined) {
+    // une nouvelle annonce s'adresse d'abord aux familles du premier établissement suivi
+    const etablissements = await mesEtablissements(req.moi.id);
+    return pageDonner(req, res, { ville: req.moi.ville ?? '', uai: etablissements[0]?.uai ?? '' }, {}, 200, false, etablissements);
+  }
   const r = requete();
   const f = await un(`SELECT * FROM (${annoncesSql(r, null)}) a WHERE a.id = ${r.$(Number(req.query.modifier) || 0)} AND a.vendeur_id = ${r.$(req.moi.id)}`, r.args);
   if (!f) return pasTrouve(req, res);
@@ -420,13 +493,15 @@ app.post('/donner', connecte, async (req, res) => {
     mode: champ(req, 'mode'), prix: champ(req, 'prix', 20), titre: champ(req, 'titre', 70),
     categorie: champ(req, 'categorie'), niveau: champ(req, 'niveau'), etat: champ(req, 'etat'),
     description: champ(req, 'description', 2000), ville: champ(req, 'ville', 80), remise: champ(req, 'remise'),
+    uai: champ(req, 'uai', 8),
   };
+  const etablissements = await mesEtablissements(req.moi.id);
   if (f.id) {
     const existe = await un('SELECT extract(epoch FROM photo_maj)::bigint AS photo_v FROM annonces WHERE id = $1 AND vendeur_id = $2', [f.id, req.moi.id]);
     if (!existe) return pasTrouve(req, res);
     f.photo_v = existe.photo_v;
   } else if (limite('annonce', req.moi.id)) {
-    return pageDonner(req, res, f, { general: 'Vous avez déposé beaucoup d’annonces aujourd’hui. Réessayez demain.' }, 429);
+    return pageDonner(req, res, f, { general: 'Vous avez déposé beaucoup d’annonces aujourd’hui. Réessayez demain.' }, 429, false, etablissements);
   }
   const e = {};
   const prix = Math.round(Number(f.prix.replace(',', '.')) * 100) / 100;
@@ -438,30 +513,32 @@ app.post('/donner', connecte, async (req, res) => {
   if (!parmi(f.etat, ETATS)) e.etat = 'Choisissez un état.';
   if (!f.description) e.description = 'Décrivez l’objet.';
   if (!f.remise) e.remise = 'Indiquez un lieu de remise.';
+  if (f.uai && !etablissements.some((et) => et.uai === f.uai)) e.uai = 'Choisissez un des établissements que vous suivez.';
   const photo = await lirePhoto(req.form.get('photo'));
   if (photo?.erreur) e.photo = photo.erreur;
   const lieu = f.ville ? await geocoder(f.ville) : null;
   if (!f.ville) e.ville = 'Indiquez une ville.';
   else if (lieu === null) e.ville = 'Nous ne trouvons pas cette ville. Vérifiez son orthographe.';
-  if (Object.keys(e).length) return pageDonner(req, res, f, e, 400, Boolean(photo && !photo.erreur));
+  if (Object.keys(e).length) return pageDonner(req, res, f, e, 400, Boolean(photo && !photo.erreur), etablissements);
 
   const ville = lieu?.nom ?? f.ville; // service des communes injoignable : on garde la ville telle quelle, sans distance
   const categorie = CATEGORIES.find((c) => c.id === f.categorie).nom;
   const valeurs = [
     req.moi.id, f.titre, f.mode, f.mode === 'vente' ? prix : null, f.categorie, f.niveau, f.etat, f.description,
     ville, lieu?.lat ?? null, lieu?.lon ?? null, f.remise, norm([f.titre, f.description, ville, f.niveau, categorie].join(' ')),
-    photo?.grande ?? null, photo?.mini ?? null, photo?.type ?? null,
+    photo?.grande ?? null, photo?.mini ?? null, photo?.type ?? null, f.uai || null,
   ];
   if (f.id) {
     await db.query(`UPDATE annonces SET titre = $2, mode = $3, prix = $4, categorie = $5, niveau = $6, etat = $7, description = $8,
         ville = $9, lat = $10, lon = $11, remise = $12, recherche = $13,
         photo = coalesce($14, photo), photo_mini = CASE WHEN $14::bytea IS NULL THEN photo_mini ELSE $15 END,
-        photo_type = coalesce($16, photo_type), photo_maj = CASE WHEN $14::bytea IS NULL THEN photo_maj ELSE now() END
-      WHERE id = $17 AND vendeur_id = $1`, [...valeurs, f.id]);
+        photo_type = coalesce($16, photo_type), photo_maj = CASE WHEN $14::bytea IS NULL THEN photo_maj ELSE now() END, uai = $17
+      WHERE id = $18 AND vendeur_id = $1`, [...valeurs, f.id]);
   } else {
     await db.query(`INSERT INTO annonces (vendeur_id, titre, mode, prix, categorie, niveau, etat, description, ville, lat, lon, remise,
-        recherche, photo, photo_mini, photo_type, photo_maj)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END)`, valeurs);
+        recherche, photo, photo_mini, photo_type, photo_maj, uai)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+        CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END, $17)`, valeurs);
     noter('annonce', req.moi.id);
   }
   res.redirect(303, `/donner/mes?info=${f.id ? 'modifiee' : 'publiee'}`);
@@ -539,8 +616,9 @@ app.post('/messages/:id/avis', connecte, async (req, res) => {
 const pageConnexion = (req, res, { inscription, v: valeurs, erreurs, suite, statut = 200 }) =>
   rendre(req, res, { titre: inscription ? 'Créer un compte' : 'Se connecter', courant: 'compte', statut, contenu: v.connexion({ inscription, v: valeurs, erreurs, suite }) });
 
-async function pageCompte(req, res, valeurs, erreurs, statut = 200) {
+async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrouve = {}) {
   const moi = req.moi;
+  const etablissements = await mesEtablissements(moi.id);
   const alertes = await q('SELECT id, recherche, texte, vu_le FROM alertes WHERE utilisateur_id = $1 ORDER BY id', [moi.id]);
   for (const al of alertes) {
     const r = requete();
@@ -549,13 +627,88 @@ async function pageCompte(req, res, valeurs, erreurs, statut = 200) {
   }
   const avis = await q(`SELECT a.note, a.texte, u.prenom AS auteur FROM avis a JOIN utilisateurs u ON u.id = a.auteur_id
     WHERE a.cible_id = $1 ORDER BY a.cree_le DESC LIMIT 50`, [moi.id]);
-  rendre(req, res, { titre: 'Mon compte', courant: 'compte', statut, contenu: v.compte({ v: valeurs, erreurs, alertes, avis, info: info(req) }) });
+  rendre(req, res, {
+    titre: 'Mon compte', courant: 'compte', statut,
+    contenu: v.compte({ v: valeurs, erreurs, alertes, avis, info: info(req), etablissements, ...annuaireTrouve }),
+  });
 }
 
-app.get('/compte', (req, res) => {
+app.get('/compte', async (req, res) => {
   const suite = sur(req.query.suite) ?? '/';
   if (!req.moi) return pageConnexion(req, res, { inscription: req.query.inscription === '1', suite });
-  return pageCompte(req, res, { prenom: req.moi.prenom, ville: req.moi.ville ?? '' }, {});
+  // recherche d'un établissement dans l'annuaire (formulaire « Ajouter un établissement »)
+  const recherche = { nom: texte(req.query.etab_nom, 80), ville: texte(req.query.etab_ville, 80) };
+  let trouves;
+  if (odsql(recherche.nom).length >= 2) {
+    if (limite('annuaire', req.moi.id)) trouves = undefined;
+    else {
+      noter('annuaire', req.moi.id);
+      trouves = await chercherEtablissements(recherche.nom, recherche.ville);
+    }
+    trouves ??= null; // null : l'annuaire n'a pas répondu
+  }
+  return pageCompte(req, res, { prenom: req.moi.prenom, ville: req.moi.ville ?? '' }, {}, 200, { recherche, trouves });
+});
+
+// ——— Établissements ———
+
+app.get('/etablissements/:uai', async (req, res) => {
+  const moi = req.moi;
+  const e = await un(`SELECT e.*,
+      (SELECT count(*)::int FROM membres_etablissements m WHERE m.uai = e.uai) AS familles,
+      (SELECT count(*)::int FROM annonces a WHERE a.uai = e.uai AND a.statut <> 'terminee') AS en_cours,
+      EXISTS (SELECT 1 FROM membres_etablissements m WHERE m.uai = e.uai AND m.utilisateur_id = $2) AS membre
+    FROM etablissements e WHERE e.uai = $1`, [req.params.uai, moi?.id ?? 0]);
+  if (!e) return pasTrouve(req, res);
+  let annonces = [];
+  if (moi) {
+    // les annonces d'une école ne se montrent qu'aux membres connectés
+    const r = requete();
+    annonces = await q(`SELECT * FROM (${annoncesSql(r, moi)}) a WHERE a.uai = ${r.$(e.uai)} AND a.statut <> 'terminee'
+      ORDER BY a.cree_le DESC LIMIT 8`, r.args);
+  }
+  rendre(req, res, {
+    titre: e.nom, contenu: v.etablissement({ e, moi, annonces, adresse: origine(req), info: info(req) }),
+    partage: {
+      titre: `Les familles ${v.article(e.nom)}${e.nom} sur Seconde Classe`,
+      description: `${e.familles} famille${e.familles > 1 ? 's' : ''} ${v.article(e.nom)}${e.nom} (${e.commune}) donnent et revendent leurs fournitures scolaires. Rejoignez-les.`,
+    },
+  });
+});
+
+app.get('/etablissements/:uai/affiche', async (req, res) => {
+  const e = await un('SELECT uai, nom, commune FROM etablissements WHERE uai = $1', [req.params.uai]);
+  if (!e) return pasTrouve(req, res);
+  rendre(req, res, { titre: `Affiche : ${e.nom}`, contenu: v.affiche({ e, adresse: origine(req) }) });
+});
+
+app.post('/etablissements/:uai/rejoindre', connecte, async (req, res) => {
+  const { uai } = req.params;
+  const retour = sur(req.form.get('retour')) ?? `/etablissements/${uai}`;
+  const vers = (code) => `${retour}${retour.includes('?') ? '&' : '?'}info=${code}`;
+  const deja = await un('SELECT count(*)::int AS n, bool_or(uai = $2) AS membre FROM membres_etablissements WHERE utilisateur_id = $1', [req.moi.id, uai]);
+  if (deja.membre) return res.redirect(303, retour);
+  if (deja.n >= MAX_ETABLISSEMENTS) return res.redirect(303, vers('trop-etablissements'));
+  // les informations viennent toujours de l'annuaire, jamais du formulaire
+  const trouves = await annuaire(`identifiant_de_l_etablissement="${uai}"`);
+  if (trouves?.length) {
+    const t = trouves[0];
+    await db.query(`INSERT INTO etablissements (uai, nom, type, commune, lat, lon) VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (uai) DO UPDATE SET nom = excluded.nom, type = excluded.type, commune = excluded.commune,
+        lat = excluded.lat, lon = excluded.lon, maj_le = now()`, [t.uai, t.nom, t.type, t.commune, t.lat, t.lon]);
+  } else if (!(await un('SELECT 1 FROM etablissements WHERE uai = $1', [uai]))) {
+    // annuaire muet : on réessaiera ; établissement inconnu de l'annuaire : il n'existe pas
+    return trouves ? pasTrouve(req, res) : res.redirect(303, vers('annuaire'));
+  }
+  await db.query('INSERT INTO membres_etablissements (utilisateur_id, uai) VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.moi.id, uai]);
+  res.redirect(303, vers('rejoint'));
+});
+
+app.post('/etablissements/:uai/quitter', connecte, async (req, res) => {
+  await db.query('DELETE FROM membres_etablissements WHERE utilisateur_id = $1 AND uai = $2', [req.moi.id, req.params.uai]);
+  // ses annonces ne s'adressent plus à cette école
+  await db.query('UPDATE annonces SET uai = NULL WHERE vendeur_id = $1 AND uai = $2', [req.moi.id, req.params.uai]);
+  res.redirect(303, '/compte');
 });
 
 app.post('/compte/inscription', async (req, res) => {

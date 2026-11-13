@@ -1,5 +1,6 @@
 // Gabarits HTML, repris de la maquette « Seconde Classe » et de son design system (classes sc-*).
 // `html` échappe tout ce qu'on lui passe, sauf ce qu'il a lui-même produit.
+import qrcode from 'qrcode-generator';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 class Brut { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -64,14 +65,20 @@ const btn = (variante = 'secondaire') => `corps sc-bouton sc-bouton-${variante}`
 
 export const etiquette = (texte, ton = 'neutre') => html`<span class="etiquette sc-etiquette sc-etiquette-${ton}">${texte}</span>`;
 
-export const prix = (mode, montant) => {
-  if (mode === 'don') return etiquette('À donner', 'don');
+// « À donner », « 12 € », « 12,50 € » ou « Prix à préciser » : une vente au montant invalide ne passe jamais pour un don.
+export const prixTexte = (mode, montant) => {
+  if (mode === 'don') return 'À donner';
   const valeur = Number(montant);
-  // une vente au montant invalide ne doit jamais passer pour un don
-  if (!(valeur > 0 && Number.isFinite(valeur))) return html`<span class="legende sc-prix-absent">Prix à préciser</span>`;
-  const texte = new Intl.NumberFormat('fr-FR', {
+  if (!(valeur > 0 && Number.isFinite(valeur))) return 'Prix à préciser';
+  return new Intl.NumberFormat('fr-FR', {
     style: 'currency', currency: 'EUR', minimumFractionDigits: Number.isInteger(valeur) ? 0 : 2, maximumFractionDigits: 2,
   }).format(valeur);
+};
+
+export const prix = (mode, montant) => {
+  const texte = prixTexte(mode, montant);
+  if (mode === 'don') return etiquette(texte, 'don');
+  if (texte === 'Prix à préciser') return html`<span class="legende sc-prix-absent">${texte}</span>`;
   return html`<span class="prix sc-prix">${texte}</span>`;
 };
 
@@ -110,7 +117,7 @@ const boutonFavori = (a, retour) => html`<form method="post" action="/annonces/$
   <button class="favori" type="submit" aria-pressed="${a.favori ? 'true' : 'false'}" aria-label="${(a.favori ? 'Retirer des favoris : ' : 'Ajouter aux favoris : ') + a.titre}">${icone('coeur')}</button>
 </form>`;
 
-const urlPhoto = (a, taille) => `/annonces/${a.id}/photo?v=${a.photo_v}${taille ? `&taille=${taille}` : ''}`;
+export const urlPhoto = (a, taille) => `/annonces/${a.id}/photo?v=${a.photo_v}${taille ? `&taille=${taille}` : ''}`;
 
 export const carte = (a, moi, retour) => html`<div class="bloc-carte" id="a-${a.id}">
   <a class="sc-carte" href="/annonces/${a.id}">
@@ -128,7 +135,7 @@ export const carte = (a, moi, retour) => html`<div class="bloc-carte" id="a-${a.
 
 // ——— Mise en page ———
 
-export const page = ({ titre, moi, courant, contenu }) => {
+export const page = ({ titre, moi, courant, contenu, apercu }) => {
   const nonLus = moi?.non_lus ?? 0;
   return html`<!doctype html>
 <html lang="fr">
@@ -136,6 +143,14 @@ export const page = ({ titre, moi, courant, contenu }) => {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${titre ? titre + ' · Seconde Classe' : 'Seconde Classe'}</title>
+<meta name="description" content="${apercu.description}">
+<meta property="og:site_name" content="Seconde Classe">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:title" content="${apercu.titre}">
+<meta property="og:description" content="${apercu.description}">
+<meta property="og:image" content="${apercu.image}">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/static/ds/tokens.css">
 <link rel="stylesheet" href="/static/ds/bundle.css">
 <link rel="stylesheet" href="/static/app.css">
@@ -186,17 +201,19 @@ export const versRecherche = (p) => {
   if (p.prixMax) u.set('prix_max', p.prixMax);
   if (p.tri !== 'recent') u.set('tri', p.tri);
   if (p.favoris) u.set('favoris', '1');
+  if (p.etab) u.set('etab', p.etab);
   if (p.page > 1) u.set('page', p.page);
   return u.toString();
 };
 
-export const decrire = (p) => [
+export const decrire = (p, nomEtab) => [
+  p.etab === 'mes' ? 'Mes établissements' : nomEtab,
   p.q, CATEGORIES.find((c) => c.id === p.cat)?.nom, p.niveau,
   p.type === 'don' && 'À donner', p.type === 'vente' && 'En vente', ...p.etats,
   p.prixMax && `${p.prixMax} € maximum`, p.rayon !== 'tout' && `à ${p.rayon} km`,
 ].filter(Boolean).join(', ') || 'Toutes les nouvelles annonces';
 
-export const chercher = ({ p, moi, annonces, total, info }) => {
+export const chercher = ({ p, moi, annonces, total, info, nomEtab }) => {
   const lien = (changements) => { const qs = versRecherche({ ...p, page: 1, ...changements }); return qs ? '/?' + qs : '/'; };
   const retour = lien({ page: p.page });
   const situe = moi?.lat != null;
@@ -213,6 +230,7 @@ export const chercher = ({ p, moi, annonces, total, info }) => {
         options: [['5', 'À 5 km'], ['10', 'À 10 km'], ['25', 'À 25 km'], ['tout', 'Partout']] })}
       ${p.cat && html`<input type="hidden" name="cat" value="${p.cat}">`}
       ${p.favoris && html`<input type="hidden" name="favoris" value="1">`}
+      ${p.etab && html`<input type="hidden" name="etab" value="${p.etab}">`}
       <button class="${btn('principal')}" type="submit">Chercher</button>
     </form>
 
@@ -223,7 +241,8 @@ export const chercher = ({ p, moi, annonces, total, info }) => {
 
     <div class="pile">
       <div class="entete-resultats">
-        <h2 class="sous-titre">${p.favoris ? 'Favoris : ' : ''}${total} annonce${total > 1 ? 's' : ''}</h2>
+        <h2 class="sous-titre">${p.favoris ? 'Favoris : ' : ''}${p.etab === 'mes' ? 'Mes établissements : ' : nomEtab ? nomEtab + ' : ' : ''}${total} annonce${total > 1 ? 's' : ''}</h2>
+        ${moi?.nb_etablissements > 0 && html`<a class="${btn()}" href="${lien({ etab: p.etab === 'mes' ? '' : 'mes' })}"${actif(p.etab === 'mes', 'true')}>Mes établissements</a>`}
         <a class="${btn()}" href="${lien({ favoris: !p.favoris })}"${actif(p.favoris, 'true')}>${moi ? `Mes favoris (${moi.nb_favoris})` : 'Mes favoris'}</a>
         <form method="post" action="/alertes">
           <input type="hidden" name="recherche" value="${versRecherche({ ...p, page: 1, tri: 'recent', favoris: false })}">
@@ -308,6 +327,7 @@ export const annonce = ({ a, moi, similaires, info }) => {
         <h1 class="sous-titre">${a.titre}</h1>
         ${prix(a.mode, a.prix)}
         <p class="legende discret">${[a.ville, a.km != null && (Number(a.km) < 1 ? 'à moins d’1 km' : `à ${a.km} km`), quand(a.cree_le)].filter(Boolean).join(' · ')}</p>
+        ${moi && a.etab_nom && html`<p class="legende">Pour les familles ${article(a.etab_nom)}<a class="lien-texte" href="/etablissements/${a.uai}">${a.etab_nom}</a> (${a.etab_commune})</p>`}
         <div class="pile-serree actions">
           ${mien ? html`<a class="${btn('principal')}" href="/donner?modifier=${a.id}">Modifier l’annonce</a>`
             : !terminee && html`${contact}
@@ -364,7 +384,7 @@ const ongletsDonner = (actuel, nbMes, edition) => html`<nav class="onglets" aria
   <a class="corps onglet" href="/donner/mes"${actif(actuel === 'mes')}>Mes annonces (${nbMes})</a>
 </nav>`;
 
-export const donner = ({ f, erreurs, nbMes, photoPerdue }) => {
+export const donner = ({ f, erreurs, nbMes, photoPerdue, etablissements = [] }) => {
   const choix = (mode, texte) => html`<label class="sc-choix-option"><input type="radio" name="mode" value="${mode}"${coche(f.mode === mode)}><span class="corps">${texte}</span></label>`;
   return html`<div class="page page-etroite">
     <h1 class="titre">Donner ou revendre</h1>
@@ -397,7 +417,14 @@ export const donner = ({ f, erreurs, nbMes, photoPerdue }) => {
         <p class="legende discret" data-photo-aide>${photoPerdue ? 'Choisissez à nouveau votre photo : elle n’a pas été gardée.' : 'Facultatif, mais une photo rassure. Sans photo, l’annonce affiche une page de cahier.'}</p>
       </div>
       ${champ({ label: 'Ville', name: 'ville', autocomplete: 'address-level2', maxlength: 80, value: f.ville, erreur: erreurs.ville })}
-      ${champ({ label: 'Lieu de remise', name: 'remise', maxlength: 200, aide: 'Un lieu public, par exemple la sortie de l’école.', value: f.remise, erreur: erreurs.remise })}
+      ${champ({ label: 'Lieu de remise', name: 'remise', maxlength: 200, aide: 'Un lieu public, par exemple la sortie de l’école. Seuls les membres connectés le voient.', value: f.remise, erreur: erreurs.remise })}
+      ${etablissements.length > 0
+        ? selecteur({ label: 'Pour les familles de', name: 'uai', value: f.uai, erreur: erreurs.uai,
+            options: [...etablissements.map((e) => [e.uai, `${e.nom} (${e.commune})`]), ['', 'Aucun établissement en particulier']] })
+        : html`<div class="pile-serree">
+            ${erreurSimple(erreurs.uai)}
+            <p class="legende discret"><a class="lien-texte" href="/compte#etablissements">Ajoutez l’établissement de vos enfants</a> pour que ses familles trouvent vos annonces.</p>
+          </div>`}
       <div class="rangee">
         <button class="${btn('principal')}" type="submit">${f.id ? 'Enregistrer' : 'Publier l’annonce'}</button>
         ${f.id && html`<a class="${btn()}" href="/donner/mes">Annuler</a>`}
@@ -506,7 +533,36 @@ export const connexion = ({ inscription, v = {}, erreurs = {}, suite }) => html`
   </form>
 </div>`;
 
-export const compte = ({ v, erreurs, alertes, avis, info }) => html`<div class="page page-etroite">
+const etablissementsCompte = ({ etablissements, recherche = {}, trouves }) => html`<section class="pile-serree" id="etablissements">
+  <h2 class="sous-titre">Mes établissements</h2>
+  <p class="legende discret">L’école, le collège ou le lycée de vos enfants, trois au plus. Vous verrez les annonces que leurs familles leur destinent.</p>
+  ${etablissements.length > 0 && html`<ul>
+    ${etablissements.map((e) => html`<li class="ligne-alerte">
+      <a class="corps lien" href="/etablissements/${e.uai}">${e.nom} (${e.commune})</a>
+      <form method="post" action="/etablissements/${e.uai}/quitter"><button class="corps lien" type="submit" aria-label="Retirer ${e.nom}">Retirer</button></form>
+    </li>`)}
+  </ul>`}
+  ${etablissements.length < 3 && html`<form class="pile-serree" method="get" action="/compte#etablissements" role="search" aria-label="Chercher un établissement">
+    <div class="trio">
+      ${champ({ label: 'Nom de l’établissement', name: 'etab_nom', id: 'c-etab-nom', placeholder: 'Jules Verne', maxlength: 80, value: recherche.nom })}
+      ${champ({ label: 'Ville', name: 'etab_ville', id: 'c-etab-ville', aide: 'Facultatif, pour affiner.', maxlength: 80, value: recherche.ville })}
+    </div>
+    <div class="rangee"><button class="${btn()}" type="submit">Chercher l’établissement</button></div>
+  </form>`}
+  ${trouves === null && message('L’annuaire de l’Éducation nationale ne répond pas, ou vous avez fait beaucoup de recherches. Réessayez dans un instant.', 'erreur')}
+  ${trouves?.length === 0 && html`<p class="corps">Aucun établissement ouvert ne correspond. Vérifiez l’orthographe, ou retirez la ville.</p>`}
+  ${trouves?.length > 0 && html`<ul aria-label="Établissements trouvés">
+    ${trouves.map((e) => html`<li class="ligne-alerte">
+      <span class="corps">${e.nom} <span class="legende discret">${e.type} · ${e.commune}</span></span>
+      <form method="post" action="/etablissements/${e.uai}/rejoindre">
+        <input type="hidden" name="retour" value="/compte">
+        <button class="corps lien" type="submit" aria-label="Ajouter ${e.nom}, ${e.commune}">Ajouter</button>
+      </form>
+    </li>`)}
+  </ul>`}
+</section>`;
+
+export const compte = ({ v, erreurs, alertes, avis, info, etablissements, recherche, trouves }) => html`<div class="page page-etroite">
   <h1 class="titre">Mon compte</h1>
   ${info && message(...info)}
   <div class="colonnes">
@@ -521,6 +577,7 @@ export const compte = ({ v, erreurs, alertes, avis, info }) => html`<div class="
     </form>
 
     <div class="lateral pile-large">
+      ${etablissementsCompte({ etablissements, recherche, trouves })}
       <section class="pile-serree">
         <h2 class="sous-titre">Mes alertes</h2>
         ${alertes.length === 0 && html`<p class="corps">Aucune alerte pour l’instant. Créez-en une depuis <a class="lien-texte" href="/">Chercher</a>.</p>`}
@@ -552,3 +609,95 @@ export const compte = ({ v, erreurs, alertes, avis, info }) => html`<div class="
     </div>
   </div>
 </div>`;
+
+// ——— Établissements ———
+
+// QR code en SVG, dessiné case par case, avec sa marge blanche de 4 cases pour qu'un téléphone le lise.
+export const qr = (texte) => {
+  const code = qrcode(0, 'M');
+  code.addData(texte);
+  code.make();
+  const n = code.getModuleCount();
+  let d = '';
+  for (let l = 0; l < n; l++) for (let c = 0; c < n; c++) if (code.isDark(l, c)) d += `M${c} ${l}h1v1h-1z`;
+  return html`<svg class="qr" viewBox="-4 -4 ${n + 8} ${n + 8}" role="img" aria-label="QR code menant à ${texte}">
+    <rect class="qr-fond" x="-4" y="-4" width="${n + 8}" height="${n + 8}"></rect><path d="${d}"></path>
+  </svg>`;
+};
+
+const familles = (n) => `${n} famille${n > 1 ? 's' : ''}`;
+
+// L'article devant un nom d'établissement : « du Lycée Jules Verne », « de l’École Sainte-Anne », « de la Cité scolaire ».
+export const article = (nom) => /^(lycée|lycee|collège|college|groupe|centre|institut|cours|pôle)(?=\s|$)/i.test(nom) ? 'du '
+  : /^(cité|maison|section)(?=\s|$)/i.test(nom) ? 'de la '
+  : /^[aeiouyhéèêàâîôû]/i.test(nom) ? 'de l’' : 'de ';
+
+export const etablissement = ({ e, moi, annonces, adresse, info }) => {
+  const lienPage = `${adresse}/etablissements/${e.uai}`;
+  const invitation = `Je donne et revends les fournitures de nos enfants sur Seconde Classe. Rejoignez les familles ${article(e.nom)}${e.nom} : ${lienPage}`;
+  return html`<div class="page">
+    <a class="corps lien" href="/">${icone('retour', 20)}Retour aux annonces</a>
+    ${info && message(...info)}
+    <div class="pile-serree">
+      <p class="legende discret">${e.type} · ${e.commune}</p>
+      <h1 class="titre">${e.nom}</h1>
+      <p class="corps">${familles(e.familles)} inscrite${e.familles > 1 ? 's' : ''} · ${e.en_cours} annonce${e.en_cours > 1 ? 's' : ''} en cours</p>
+    </div>
+
+    ${!moi ? html`<div class="panneau pile">
+        <p class="corps">Les familles ${article(e.nom)}${e.nom} donnent et revendent leurs fournitures scolaires sur Seconde Classe. Créez un compte pour voir leurs annonces et proposer les vôtres.</p>
+        <div class="rangee">
+          <a class="${btn('principal')}" href="/compte?${new URLSearchParams({ inscription: '1', suite: `/etablissements/${e.uai}` })}">Créer un compte</a>
+          <a class="${btn()}" href="/compte?${new URLSearchParams({ suite: `/etablissements/${e.uai}` })}">Se connecter</a>
+        </div>
+      </div>`
+    : html`
+      ${!e.membre && html`<form method="post" action="/etablissements/${e.uai}/rejoindre">
+        <button class="${btn('principal')}" type="submit">Ajouter à mes établissements</button>
+      </form>`}
+      <section class="pile">
+        <div class="entete-resultats">
+          <h2 class="sous-titre">Leurs annonces</h2>
+          ${e.en_cours > annonces.length && html`<a class="corps lien" href="/?etab=${e.uai}">Voir les ${e.en_cours} annonces</a>`}
+        </div>
+        ${annonces.length > 0
+          ? html`<div class="grille">${annonces.map((a) => carte(a, moi, `/etablissements/${e.uai}`))}</div>`
+          : html`<p class="corps">Pas encore d’annonce pour cet établissement. <a class="lien-texte" href="/donner">Déposez la première</a> : les familles ${article(e.nom)}${e.nom} la verront ici.</p>`}
+      </section>
+      <section class="panneau pile-serree">
+        <h2 class="sous-titre">Inviter d’autres familles</h2>
+        <p class="corps">Plus il y a de familles ${article(e.nom)}${e.nom}, plus il y a d’annonces. Partagez ce lien dans le groupe de la classe, ou affichez-le à l’école.</p>
+        <label class="corps sc-champ-label" for="c-lien">Lien à partager</label>
+        <input class="corps sc-champ-saisie" id="c-lien" type="url" readonly value="${lienPage}">
+        <div class="rangee">
+          <button class="${btn('principal')}" type="button" data-partager="${invitation}" hidden>Partager</button>
+          <button class="${btn()}" type="button" data-copier="${lienPage}" hidden>Copier le lien</button>
+          <a class="${btn()}" href="https://wa.me/?text=${encodeURIComponent(invitation)}" rel="noopener" target="_blank">WhatsApp</a>
+          <a class="${btn()}" href="/etablissements/${e.uai}/affiche">Imprimer une affiche</a>
+        </div>
+      </section>`}
+  </div>`;
+};
+
+export const affiche = ({ e, adresse }) => {
+  const lienPage = `${adresse}/etablissements/${e.uai}`;
+  return html`<div class="page page-etroite">
+    <div class="rangee pas-imprime">
+      <a class="corps lien" href="/etablissements/${e.uai}">${icone('retour', 20)}Retour à l’établissement</a>
+      <button class="${btn('principal')}" type="button" data-imprimer hidden>Imprimer</button>
+    </div>
+    <p class="legende discret pas-imprime">Imprimez cette page (format A4) pour l’afficher à l’école, au panneau de l’APE ou la glisser dans le cahier de liaison.</p>
+    <article class="affiche">
+      <p class="marque">Seconde Classe</p>
+      <h1 class="display">Une seconde rentrée</h1>
+      <p class="sous-titre">Les familles ${article(e.nom)}${e.nom} (${e.commune}) donnent et revendent leurs fournitures scolaires.</p>
+      ${qr(lienPage)}
+      <p class="corps">Scannez ce code, ou ouvrez <strong>${lienPage}</strong></p>
+      <ol class="corps affiche-etapes">
+        <li>Créez votre compte et choisissez ${e.nom}.</li>
+        <li>Déposez ce dont vos enfants n’ont plus besoin : à donner ou à petit prix.</li>
+        <li>Trouvez près de chez vous ce qu’il leur faut pour la rentrée.</li>
+      </ol>
+    </article>
+  </div>`;
+};
