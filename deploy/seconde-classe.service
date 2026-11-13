@@ -1,10 +1,11 @@
 # /etc/systemd/system/seconde-classe.service
 # Le site tourne sous l'utilisateur système « seconde », sans mot de passe de base (connexion peer par socket).
-# Un futur secret (e-mails…) ira dans un EnvironmentFile en 0600, jamais dans ce fichier lisible par tous.
+# Aucun secret ici : les e-mails partent par le Postfix local, sans mot de passe. Un secret futur irait dans un
+# EnvironmentFile en 0600, jamais dans ce fichier lisible par tous.
 
 [Unit]
 Description=Seconde Classe, le site d'annonces de l'école
-After=network.target postgresql.service
+After=network.target postgresql.service postfix.service
 Wants=postgresql.service
 
 [Service]
@@ -17,6 +18,10 @@ Environment=PORT=3000
 Environment=DATABASE_URL=postgresql://seconde@/seconde_classe?host=/var/run/postgresql
 # L'adresse montrée dans les pages légales et sous chaque décision de modération (pour la contester).
 Environment=CONTACT_EMAIL=contact@exemple.fr
+# Les e-mails (lot 4) : le Postfix du serveur, l'adresse du site pour les liens, l'expéditeur.
+Environment=SMTP_URL=smtp://127.0.0.1:25
+Environment=SITE_URL=https://ton-domaine.fr
+Environment="EXPEDITEUR=Seconde Classe <ne-pas-repondre@ton-domaine.fr>"
 ExecStart=/usr/bin/node server.js
 Restart=on-failure
 RestartSec=2

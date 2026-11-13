@@ -53,6 +53,7 @@ if (!url) {
   process.env.ANNUAIRE_URL = `http://127.0.0.1:${annuaire.address().port}/records`;
   after(() => annuaire.close());
   const { app, db, reseau } = await import('../server.js');
+  const { envoyes } = await import('../courriel.js');
   const { migrer } = await import('../migrer.js');
   await migrer(db);
   const serveur = app.listen(0, '127.0.0.1');
@@ -60,23 +61,37 @@ if (!url) {
   const adresse = `http://127.0.0.1:${serveur.address().port}`;
   after(() => { serveur.close(); return db.end(); });
 
+  // Chaque visiteur a sa propre adresse, transmise comme le fait Nginx : les limites par réseau valent par famille.
+  let reseaux = 0;
   const visiteur = () => {
     let cookie = '';
+    const ip = `198.51.100.${++reseaux}`;
     return async (chemin, corps, entetes = {}) => {
-      const r = await fetch(adresse + chemin, { method: corps ? 'POST' : 'GET', body: corps, headers: { cookie, ...entetes }, redirect: 'manual' });
+      const r = await fetch(adresse + chemin, { method: corps ? 'POST' : 'GET', body: corps, headers: { cookie, 'x-forwarded-for': ip, ...entetes }, redirect: 'manual' });
       cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie;
       return { statut: r.status, lieu: r.headers.get('location'), type: r.headers.get('content-type'), page: await r.text(), cookie };
     };
   };
   const form = (o) => new URLSearchParams(o);
-  const inscrire = (qui, prenom, email, mdp) => qui('/compte/inscription', form({ prenom, email, mdp, majeur: 'oui' }));
+  // Le lien d'un e-mail envoyé à `email` depuis `depuis` (indice dans `envoyes`), réduit à son chemin.
+  const lienRecu = (email, chemin, depuis = 0) => {
+    const m = envoyes.slice(depuis).reverse().find((e) => e.a === email.toLowerCase() && e.texte.includes(chemin));
+    return m && new URL(m.texte.match(new RegExp(`https?://\\S*${chemin}\\S*`))[0]).href.replace(/^https?:\/\/[^/]+/, '');
+  };
+  // S'inscrire, puis activer le compte par le lien reçu : la session s'ouvre à ce moment-là.
+  const inscrire = async (qui, prenom, email, mdp) => {
+    const depuis = envoyes.length;
+    const r = await qui('/compte/inscription', form({ prenom, email, mdp, majeur: 'oui' }));
+    const lien = lienRecu(email, '/compte/verifier', depuis);
+    return lien ? qui('/compte/verifier', form({ jeton: new URL(lien, 'http://x').searchParams.get('jeton') })) : r;
+  };
   const compter = async (table) => (await db.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
   const compterOu = async (table, ou, args) => (await db.query(`SELECT count(*)::int AS n FROM ${table} WHERE ${ou}`, args)).rows[0].n;
   const octets = async (chemin) => Buffer.from(await (await fetch(adresse + chemin)).arrayBuffer());
 
   test('migrations : rejouées sans effet', async () => {
     await migrer(db);
-    assert.equal(await compter('migrations.jouees'), 5);
+    assert.equal(await compter('migrations.jouees'), 6);
   });
 
   test('une adresse IPv6 compte pour tout son /64', () => {
@@ -101,9 +116,13 @@ if (!url) {
     assert.equal(r.lieu, '/compte?info=bienvenue');
     r = await ines('/compte/profil', form({ prenom: 'Inès', ville: 'Nantes' }));
     assert.equal(r.lieu, '/compte?info=profil');
-    r = await inscrire(anonyme, 'Bis', 'INES@exemple.fr', 'motdepasse1');
-    assert.equal(r.statut, 400);
-    assert.match(r.page, /Un compte existe déjà/);
+    // une adresse déjà inscrite : la même réponse, et son titulaire est prévenu
+    const avant = envoyes.length;
+    r = await anonyme('/compte/inscription', form({ prenom: 'Bis', email: 'INES@exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+    assert.equal(r.statut, 200);
+    assert.match(r.page, /Nous venons d’envoyer un lien à ines@exemple.fr/);
+    assert.deepEqual(envoyes.slice(avant).map((e) => [e.a, e.sujet]), [['ines@exemple.fr', 'Votre adresse est déjà inscrite sur Seconde Classe']]);
+    assert.equal(await compterOu('utilisateurs', `prenom = 'Bis'`), 0);
     await inscrire(noe, 'Noé', 'noe@exemple.fr', 'motdepasse2');
     await inscrire(lou, 'Lou', 'lou@exemple.fr', 'motdepasse3');
     assert.match((await db.query(`SELECT mdp FROM utilisateurs WHERE email = 'noe@exemple.fr'`)).rows[0].mdp, /^argon2id\$/);
@@ -493,6 +512,180 @@ if (!url) {
     assert.ok(json.journal_identification.some((j) => j.operation === 'inscription' && j.ip));
     assert.doesNotMatch(JSON.stringify(json), /max@exemple\.fr|modo@exemple\.fr/, 'jamais l’adresse des autres');
     assert.equal((await anonyme('/compte/export')).statut, 303);
+  });
+
+  test('e-mails : inscription vérifiée', async () => {
+    const tom = visiteur();
+    const depuis = envoyes.length;
+    let r = await tom('/compte/inscription', form({ prenom: 'Tom', email: 'Tom@Exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+    assert.match(r.page, /Nous venons d’envoyer un lien à tom@exemple.fr/);
+    const verification = envoyes.slice(depuis).find((e) => e.a === 'tom@exemple.fr');
+    assert.equal(verification.sujet, 'Activez votre compte Seconde Classe');
+    assert.match(verification.html, /Bienvenue Tom !/);
+    // pas de session avant le lien, ni avec le bon mot de passe
+    assert.match((await tom('/compte')).page, /Se connecter/);
+    r = await tom('/compte/connexion', form({ email: 'tom@exemple.fr', mdp: 'motdepasse1' }));
+    assert.equal(r.statut, 403);
+    assert.match(r.page, /pas encore vérifiée/);
+    assert.match(r.page, /Renvoyer le lien d’activation/);
+    // le lien affiche un bouton ; le bouton active une fois, connecte, puis le lien ne sert plus
+    const jeton = new URL(lienRecu('tom@exemple.fr', '/compte/verifier', depuis), 'http://x').searchParams.get('jeton');
+    assert.match((await tom(`/compte/verifier?jeton=${jeton}`)).page, /Activer mon compte/);
+    assert.match((await tom('/compte')).page, /Se connecter/, 'ouvrir le lien n’active rien');
+    r = await tom('/compte/verifier', form({ jeton }));
+    assert.equal(r.lieu, '/compte?info=bienvenue');
+    assert.match((await tom('/compte')).page, /Bonjour Tom !/);
+    assert.equal((await visiteur()('/compte/verifier', form({ jeton }))).statut, 400);
+    assert.match((await visiteur()(`/compte/verifier?jeton=${jeton}`)).page, /déjà servi, ou il a expiré/);
+    // renvoyer le lien : même réponse pour une adresse inconnue ; 3 e-mails par heure au plus vers une adresse
+    await visiteur()('/compte/inscription', form({ prenom: 'Uma', email: 'uma@exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+    for (let i = 0; i < 4; i++) {
+      r = await visiteur()('/compte/verification/renvoyer', form({ email: 'uma@exemple.fr' }));
+      assert.match(r.page, /Nous venons d’envoyer un lien à uma@exemple.fr/);
+    }
+    assert.equal(envoyes.filter((e) => e.a === 'uma@exemple.fr').length, 3);
+    assert.match((await visiteur()('/compte/verification/renvoyer', form({ email: 'personne@exemple.fr' }))).page, /Nous venons d’envoyer un lien à personne@exemple.fr/);
+    assert.equal(envoyes.filter((e) => e.a === 'personne@exemple.fr').length, 0);
+    // un lien expiré ne sert plus
+    await db.query(`UPDATE jetons SET expire_le = now() - interval '1 minute' WHERE utilisateur_id = (SELECT id FROM utilisateurs WHERE email = 'uma@exemple.fr')`);
+    assert.match((await visiteur()(lienRecu('uma@exemple.fr', '/compte/verifier'))).page, /déjà servi, ou il a expiré/);
+  });
+
+  test('e-mails : mot de passe et adresse', async () => {
+    const vic = visiteur(), vicAilleurs = visiteur(), anonyme = visiteur();
+    await inscrire(vic, 'Vic', 'vic@exemple.fr', 'motdepasse1');
+    await vicAilleurs('/compte/connexion', form({ email: 'vic@exemple.fr', mdp: 'motdepasse1' }));
+    const jetonDe = (lien) => new URL(lien, 'http://x').searchParams.get('jeton');
+
+    // mot de passe oublié : même réponse pour une adresse inconnue
+    let depuis = envoyes.length;
+    let r = await anonyme('/compte/oubli', form({ email: 'personne@exemple.fr' }));
+    assert.match(r.page, /Si un compte existe pour personne@exemple.fr/);
+    r = await anonyme('/compte/oubli', form({ email: 'VIC@exemple.fr' }));
+    assert.match(r.page, /Si un compte existe pour vic@exemple.fr/);
+    assert.deepEqual(envoyes.slice(depuis).map((e) => [e.a, e.sujet]), [['vic@exemple.fr', 'Choisir un nouveau mot de passe']]);
+    const jeton = jetonDe(lienRecu('vic@exemple.fr', '/compte/nouveau-mot-de-passe', depuis));
+    assert.match((await anonyme(`/compte/nouveau-mot-de-passe?jeton=${jeton}`)).page, /Choisissez votre nouveau mot de passe/);
+    r = await anonyme('/compte/nouveau-mot-de-passe', form({ jeton, mdp: 'court' }));
+    assert.equal(r.statut, 400);
+    assert.match(r.page, /8 à 200 caractères/);
+    depuis = envoyes.length;
+    r = await anonyme('/compte/nouveau-mot-de-passe', form({ jeton, mdp: 'nouveaumdp1' }));
+    assert.equal(r.lieu, '/compte?info=mdp-change');
+    assert.match((await anonyme('/compte')).page, /Bonjour Vic !/, 'connecté par le lien');
+    assert.match((await vic('/compte')).page, /Se connecter/, 'les autres appareils sont déconnectés');
+    assert.equal(envoyes.slice(depuis)[0].sujet, 'Votre mot de passe a été changé');
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'vic@exemple.fr', mdp: 'motdepasse1' }))).statut, 401);
+    assert.equal((await visiteur()('/compte/nouveau-mot-de-passe', form({ jeton, mdp: 'autremdp12' }))).statut, 400, 'le lien ne sert qu’une fois');
+
+    // changer de mot de passe depuis Mon compte : l'ancien est exigé, cette session reste ouverte
+    const vic2 = anonyme;
+    await vicAilleurs('/compte/connexion', form({ email: 'vic@exemple.fr', mdp: 'nouveaumdp1' }));
+    r = await vic2('/compte/mot-de-passe', form({ actuel: 'faux', nouveau: 'troisieme1' }));
+    assert.equal(r.statut, 400);
+    assert.match(r.page, /Mot de passe incorrect/);
+    r = await vic2('/compte/mot-de-passe', form({ actuel: 'nouveaumdp1', nouveau: 'troisieme1' }));
+    assert.equal(r.lieu, '/compte?info=mdp-change#securite');
+    assert.match((await vic2('/compte')).page, /Bonjour Vic !/);
+    assert.match((await vicAilleurs('/compte')).page, /Se connecter/);
+
+    // changer d'adresse : rien ne change avant le clic, l'ancienne adresse est prévenue
+    depuis = envoyes.length;
+    r = await vic2('/compte/email', form({ email: 'victor@exemple.fr', mdp: 'troisieme1' }));
+    assert.equal(r.lieu, '/compte?info=email-envoye#securite');
+    assert.equal(await compterOu('utilisateurs', `email = 'vic@exemple.fr'`), 1);
+    const avertissement = envoyes.slice(depuis).find((e) => e.a === 'vic@exemple.fr');
+    assert.match(avertissement.texte, /v\*\*\*@exemple\.fr/);
+    const lien = lienRecu('victor@exemple.fr', '/compte/confirmer-email', depuis);
+    assert.match((await anonyme(lien)).page, /Confirmez que victor@exemple.fr/);
+    r = await visiteur()('/compte/confirmer-email', form({ jeton: jetonDe(lien) }));
+    assert.equal(r.lieu, '/compte?info=email-change');
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'victor@exemple.fr', mdp: 'troisieme1' }))).statut, 303);
+    // une adresse déjà prise par un autre compte n'est pas volée
+    depuis = envoyes.length;
+    await vic2('/compte/email', form({ email: 'zelie@exemple.fr', mdp: 'troisieme1' }));
+    await inscrire(visiteur(), 'Zélie', 'zelie@exemple.fr', 'motdepasse1');
+    r = await visiteur()('/compte/confirmer-email', form({ jeton: jetonDe(lienRecu('zelie@exemple.fr', '/compte/confirmer-email', depuis)) }));
+    assert.equal(r.statut, 409);
+
+    // se déconnecter de tous les appareils
+    await vicAilleurs('/compte/connexion', form({ email: 'victor@exemple.fr', mdp: 'troisieme1' }));
+    r = await vic2('/compte/deconnexion-partout', form({}));
+    assert.equal(r.lieu, '/compte?info=deconnecte-partout');
+    assert.match((await vicAilleurs('/compte')).page, /Se connecter/);
+    assert.match((await vic2(r.lieu)).page, /Vous êtes déconnecté de tous vos appareils/);
+  });
+
+  test('e-mails : notifications', async () => {
+    const ana = visiteur(), ben = visiteur(), mod = visiteur(), anonyme = visiteur();
+    await inscrire(ana, 'Ana', 'ana@exemple.fr', 'motdepasse1');
+    await inscrire(ben, 'Ben', 'ben@exemple.fr', 'motdepasse1');
+    await inscrire(mod, 'Mona', 'mona@exemple.fr', 'motdepasse1');
+    await db.query(`UPDATE utilisateurs SET moderateur = true WHERE email = 'mona@exemple.fr'`);
+    // les e-mails partent après la réponse : on les attend un instant
+    const attendre = async (condition) => { for (let i = 0; i < 100 && !condition(); i++) await new Promise((ok) => setTimeout(ok, 20)); return condition(); };
+    const pour = (email) => envoyes.filter((e) => e.a === email);
+    const deposer = (titre) => ana('/donner', form({ mode: 'don', titre, categorie: 'tenues', niveau: 'Primaire', etat: 'Bon état',
+      description: 'Taille 8 ans.', ville: 'Nantes', remise: 'Devant l’école' }));
+    await deposer('Blouse de peinture');
+    const blouse = (await db.query(`SELECT id FROM annonces WHERE titre = 'Blouse de peinture'`)).rows[0].id;
+
+    // un nouveau message : un e-mail, sans le texte du message, au plus un par heure et par conversation
+    let r = await ben(`/annonces/${blouse}/contacter`, form({ texte: 'Bonjour, toujours disponible ? Mon code secret 1234' }));
+    const conv = r.lieu.match(/\d+/)[0];
+    assert.ok(await attendre(() => pour('ana@exemple.fr').some((e) => e.sujet === 'Ben vous a écrit sur Seconde Classe')));
+    const notif = pour('ana@exemple.fr').find((e) => e.sujet === 'Ben vous a écrit sur Seconde Classe');
+    assert.match(notif.texte, new RegExp(`/messages/${conv}`));
+    assert.doesNotMatch(notif.texte + notif.html, /code secret/, 'jamais le contenu du message');
+    await ben(`/messages/${conv}`, form({ texte: 'Je peux passer demain.' }));
+    await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(pour('ana@exemple.fr').filter((e) => e.sujet.includes('vous a écrit')).length, 1);
+    // une heure plus tard, et toujours non lu : un nouvel e-mail
+    await db.query(`UPDATE conversations SET notifie_vendeur_le = now() - interval '2 hours' WHERE id = $1`, [conv]);
+    await ben(`/messages/${conv}`, form({ texte: 'Toujours là ?' }));
+    assert.ok(await attendre(() => pour('ana@exemple.fr').filter((e) => e.sujet.includes('vous a écrit')).length === 2));
+
+    // se désabonner depuis l'e-mail : la page demande confirmation, la messagerie le fait en un clic
+    const desabonnement = new URL(notif.desabonnement).pathname + new URL(notif.desabonnement).search;
+    assert.match((await anonyme(desabonnement)).page, /Ne plus les recevoir/);
+    assert.equal((await db.query(`SELECT courriel_messages FROM utilisateurs WHERE email = 'ana@exemple.fr'`)).rows[0].courriel_messages, true);
+    r = await anonyme(desabonnement, 'List-Unsubscribe=One-Click', { 'content-type': 'application/x-www-form-urlencoded' });
+    assert.match(r.page, /C’est fait/);
+    await db.query(`UPDATE conversations SET notifie_vendeur_le = NULL WHERE id = $1`, [conv]);
+    await ben(`/messages/${conv}`, form({ texte: 'Allô ?' }));
+    await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(pour('ana@exemple.fr').filter((e) => e.sujet.includes('vous a écrit')).length, 2);
+    assert.equal((await anonyme('/courriels/0123456789abcdef0123456789abcdef?type=messages', form({}))).statut, 404);
+
+    // le récapitulatif quotidien : un e-mail regroupé, jamais deux fois la même annonce, rien s'il n'y a rien
+    await ben('/alertes', form({ recherche: 'cat=tenues' }));
+    await deposer('Tenue de sport 8 ans');
+    await deposer('Blouse bleue');
+    const { envoyerRecapitulatifs } = await import('../server.js');
+    assert.ok(await envoyerRecapitulatifs() >= 1);
+    const recap = pour('ben@exemple.fr').find((e) => e.sujet === '2 nouvelles annonces pour vos alertes');
+    assert.match(recap.texte, /Tenue de sport 8 ans/);
+    assert.match(recap.texte, /Blouse bleue/);
+    assert.doesNotMatch(recap.texte, /Blouse de peinture/, 'déposée avant l’alerte');
+    assert.match(recap.desabonnement, /type=alertes/);
+    const recapsBen = () => pour('ben@exemple.fr').filter((e) => e.sujet.includes('pour vos alertes')).length;
+    await envoyerRecapitulatifs();
+    assert.equal(recapsBen(), 1, 'rien de nouveau : rien');
+    await ben('/compte/courriels', form({ messages: 'oui' }));
+    await deposer('Short de sport');
+    await envoyerRecapitulatifs();
+    assert.equal(recapsBen(), 1, 'récapitulatif désactivé');
+
+    // modération : accusé de réception au visiteur, puis la décision à l'autrice et au visiteur
+    await anonyme(`/annonces/${blouse}/signaler`, form({ motif: 'interdit', texte: 'Annonce de démonstration interdite.', nom: 'Lou Blanc', email: 'lou.blanc@exemple.fr', bonne_foi: 'oui' }));
+    assert.ok(await attendre(() => pour('lou.blanc@exemple.fr').some((e) => e.sujet === 'Votre signalement est bien reçu')));
+    r = await mod('/moderation/decisions', form({ cle: `annonce:${blouse}`, action: 'masquer', motif: 'interdit', explication: 'Objet hors du périmètre des fournitures scolaires.' }));
+    assert.equal(r.lieu, '/moderation?info=decision');
+    assert.ok(await attendre(() => pour('ana@exemple.fr').some((e) => e.sujet === 'Une de vos annonces a été retirée')));
+    const retrait = pour('ana@exemple.fr').find((e) => e.sujet === 'Une de vos annonces a été retirée');
+    assert.match(retrait.texte, /Motif : Objet interdit ou dangereux\./);
+    assert.match(retrait.texte, /Objet hors du périmètre/);
+    assert.ok(await attendre(() => pour('lou.blanc@exemple.fr').some((e) => /l’annonce a été retirée du site/.test(e.texte))));
   });
 
   test('alertes', async () => {

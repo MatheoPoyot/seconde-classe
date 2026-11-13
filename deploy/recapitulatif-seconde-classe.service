@@ -1,0 +1,41 @@
+# /etc/systemd/system/recapitulatif-seconde-classe.service
+# Le récapitulatif quotidien des alertes par e-mail, lancé par recapitulatif-seconde-classe.timer.
+# Mêmes réglages que seconde-classe.service.
+
+[Unit]
+Description=Seconde Classe : récapitulatif des alertes par e-mail
+After=network.target postgresql.service postfix.service
+
+[Service]
+Type=oneshot
+User=seconde
+Group=seconde
+WorkingDirectory=/srv/seconde-classe
+Environment=NODE_ENV=production
+Environment=DATABASE_URL=postgresql://seconde@/seconde_classe?host=/var/run/postgresql
+Environment=SMTP_URL=smtp://127.0.0.1:25
+Environment=SITE_URL=https://ton-domaine.fr
+Environment="EXPEDITEUR=Seconde Classe <ne-pas-repondre@ton-domaine.fr>"
+ExecStart=/usr/bin/node taches.js recapitulatif
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=256M

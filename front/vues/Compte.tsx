@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, Download, Eye, EyeOff, LogOut, School, ShieldCheck, Star, Trash2, UserRound, X } from 'lucide-react';
+import { Bell, Download, Eye, EyeOff, KeyRound, LogOut, Mail, MonitorSmartphone, School, ShieldCheck, Star, Trash2, UserRound, X } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -13,7 +13,9 @@ import { Repli } from '../composants/Repli';
 import type { EtablissementCourt, Erreurs, Info as InfoT, Moi } from '../types';
 
 // Mot de passe, avec un bouton pour l'afficher (seulement avec JavaScript).
-function MotDePasse({ id, nouveau, aide, erreur, label = 'Mot de passe' }: { id: string; nouveau?: boolean; aide?: string; erreur?: string; label?: string }) {
+export function MotDePasse({ id, nouveau, aide, erreur, label = 'Mot de passe', name = 'mdp' }: {
+  id: string; nouveau?: boolean; aide?: string; erreur?: string; label?: string; name?: string;
+}) {
   const monte = useMonte();
   const [visible, setVisible] = useState(false);
   const note = erreur ? `${id}-erreur` : aide ? `${id}-aide` : undefined;
@@ -21,7 +23,7 @@ function MotDePasse({ id, nouveau, aide, erreur, label = 'Mot de passe' }: { id:
     <Field data-invalid={erreur ? true : undefined}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="relative">
-        <Input id={id} name="mdp" type={visible ? 'text' : 'password'} autoComplete={nouveau ? 'new-password' : 'current-password'}
+        <Input id={id} name={name} type={visible ? 'text' : 'password'} autoComplete={nouveau ? 'new-password' : 'current-password'}
           aria-invalid={erreur ? true : undefined} aria-describedby={note} className={monte ? 'pr-12' : undefined} />
         {monte && (
           <button type="button" onClick={() => setVisible((v) => !v)} aria-pressed={visible} aria-label="Afficher le mot de passe"
@@ -36,8 +38,8 @@ function MotDePasse({ id, nouveau, aide, erreur, label = 'Mot de passe' }: { id:
   );
 }
 
-export function Connexion({ inscription, v = {}, erreurs = {}, suite }: {
-  inscription: boolean; v?: { prenom?: string; email?: string; majeur?: boolean }; erreurs?: Erreurs; suite: string;
+export function Connexion({ inscription, v = {}, erreurs = {}, suite, nonVerifie = false, info }: {
+  inscription: boolean; v?: { prenom?: string; email?: string; majeur?: boolean }; erreurs?: Erreurs; suite: string; nonVerifie?: boolean; info?: InfoT;
 }) {
   const vers = (insc: boolean) => `/compte?${new URLSearchParams({ ...(insc ? { inscription: '1' } : {}), ...(suite !== '/' ? { suite } : {}) })}`;
   const onglet = 'inline-flex h-11 flex-1 items-center justify-center rounded-lg px-3 font-bold text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-sm';
@@ -52,12 +54,14 @@ export function Connexion({ inscription, v = {}, erreurs = {}, suite }: {
       </nav>
       <form method="post" action={inscription ? '/compte/inscription' : '/compte/connexion'} className="flex flex-col gap-5 rounded-2xl border bg-card p-5 sm:p-6">
         <input type="hidden" name="suite" value={suite} />
+        <Info info={info} />
         {erreurs.general && <Info info={[erreurs.general, 'erreur']} />}
         {inscription && (
           <Champ label="Prénom" name="prenom" autoComplete="given-name" maxLength={40} aide="Seul votre prénom est montré aux autres." defaultValue={v.prenom} erreur={erreurs.prenom} />
         )}
         <Champ label="Adresse e-mail" name="email" type="email" autoComplete="email" maxLength={200} defaultValue={v.email} erreur={erreurs.email} />
         <MotDePasse id="c-mdp" nouveau={inscription} aide={inscription ? 'Au moins 8 caractères.' : undefined} erreur={erreurs.mdp} />
+        {!inscription && <a href="/compte/oubli" className="-mt-2 w-fit text-sm font-bold text-bleu underline-offset-4 hover:underline">Mot de passe oublié ?</a>}
         {inscription && (
           <div className="flex flex-col gap-1">
             <Coche name="majeur" value="oui" defaultChecked={v.majeur} aria-invalid={erreurs.majeur ? true : undefined} aria-describedby={erreurs.majeur ? 'c-majeur-erreur' : undefined}>J’ai 18 ans ou plus</Coche>
@@ -72,6 +76,13 @@ export function Connexion({ inscription, v = {}, erreurs = {}, suite }: {
           </p>
         )}
       </form>
+      {nonVerifie && (
+        <form method="post" action="/compte/verification/renvoyer" className="flex flex-col gap-3 rounded-2xl border bg-card p-5">
+          <input type="hidden" name="email" value={v.email ?? ''} />
+          <p>Le lien n’est plus valable, ou vous ne le trouvez pas ?</p>
+          <Button type="submit" variant="outline">Renvoyer le lien d’activation</Button>
+        </form>
+      )}
     </Page>
   );
 }
@@ -95,11 +106,11 @@ function Section({ id, titre, intro, Icone, children, className }: {
 const ligne = 'flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b py-2 last:border-b-0';
 const lienTexte = 'font-bold text-bleu underline-offset-4 hover:underline';
 
-export function Compte({ v, erreurs, alertes, avis, info, etablissements, recherche = '', trouves, moi }: {
+export function Compte({ v, erreurs, alertes, avis, info, etablissements, recherche = '', trouves, moi, email, courriels }: {
   v: { prenom: string; ville: string }; erreurs: Erreurs; alertes: { nb: number; nouveautes: number }; avis: Avis[]; info?: InfoT; etablissements: EtablissementCourt[];
-  recherche?: string; trouves?: Suggestion[] | null; moi: Moi;
+  recherche?: string; trouves?: Suggestion[] | null; moi: Moi; email: string; courriels: { messages: boolean; alertes: boolean };
 }) {
-  const rubriques = [['profil', 'Profil'], ['etablissements', 'Mes établissements'], ['alertes', 'Mes alertes'], ['avis', 'Avis reçus'], ['donnees', 'Mes données'], ['suppression', 'Supprimer mon compte']];
+  const rubriques = [['profil', 'Profil'], ['etablissements', 'Mes établissements'], ['alertes', 'Mes alertes'], ['avis', 'Avis reçus'], ['securite', 'Sécurité'], ['courriels', 'E-mails'], ['donnees', 'Mes données'], ['suppression', 'Supprimer mon compte']];
   return (
     <Page>
       <TitrePage intro={`Bonjour ${moi.prenom} !`}>Mon compte</TitrePage>
@@ -173,6 +184,40 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
                 ))}
               </ul>
             )}
+          </Section>
+
+          <Section id="securite" titre="Sécurité" Icone={KeyRound}>
+            <p>{`Adresse e-mail du compte : ${email}`}</p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+              <Repli titre="Changer de mot de passe" description="Vos autres appareils seront déconnectés." className="sm:w-auto"
+                ouvert={Boolean(erreurs.mdpActuel || erreurs.mdpNouveau)} declencheur={<><KeyRound aria-hidden="true" />Changer de mot de passe</>}>
+                <form method="post" action="/compte/mot-de-passe" className="flex flex-col gap-4">
+                  <MotDePasse id="c-mdp-actuel" name="actuel" label="Mot de passe actuel" erreur={erreurs.mdpActuel} />
+                  <MotDePasse id="c-mdp-nouveau" name="nouveau" nouveau label="Nouveau mot de passe" aide="Au moins 8 caractères." erreur={erreurs.mdpNouveau} />
+                  <Button type="submit">Changer de mot de passe</Button>
+                </form>
+              </Repli>
+              <Repli titre="Changer d’adresse e-mail" description="Un lien de confirmation partira vers la nouvelle adresse ; elle ne remplacera l’ancienne qu’une fois confirmée."
+                className="sm:w-auto" ouvert={Boolean(erreurs.emailNouveau || erreurs.mdpEmail)} declencheur={<><Mail aria-hidden="true" />Changer d’adresse e-mail</>}>
+                <form method="post" action="/compte/email" className="flex flex-col gap-4">
+                  <Champ label="Nouvelle adresse e-mail" name="email" id="c-email-nouveau" type="email" autoComplete="email" maxLength={200} erreur={erreurs.emailNouveau} />
+                  <MotDePasse id="c-mdp-email" label="Votre mot de passe" erreur={erreurs.mdpEmail} />
+                  <Button type="submit">Recevoir le lien de confirmation</Button>
+                </form>
+              </Repli>
+              <form method="post" action="/compte/deconnexion-partout">
+                <Button type="submit" variant="outline" className="w-full sm:w-auto"><MonitorSmartphone aria-hidden="true" />Se déconnecter de tous les appareils</Button>
+              </form>
+            </div>
+          </Section>
+
+          <Section id="courriels" titre="E-mails" Icone={Mail}
+            intro="Les e-mails liés à votre compte (activation, mot de passe, modération) partent toujours. Ceux-ci, vous les choisissez :">
+            <form method="post" action="/compte/courriels" className="flex flex-col gap-3">
+              <Coche name="messages" value="oui" defaultChecked={courriels.messages}>Quand on m’écrit (au plus un e-mail par heure et par conversation)</Coche>
+              <Coche name="alertes" value="oui" defaultChecked={courriels.alertes}>Le récapitulatif quotidien de mes alertes, à 18 h</Coche>
+              <Button type="submit" variant="outline" className="self-start">Enregistrer</Button>
+            </form>
           </Section>
 
           <Section id="donnees" titre="Mes données" Icone={Download}
