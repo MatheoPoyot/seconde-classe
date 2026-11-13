@@ -76,7 +76,7 @@ if (!url) {
 
   test('migrations : rejouées sans effet', async () => {
     await migrer(db);
-    assert.equal(await compter('migrations.jouees'), 5);
+    assert.equal(await compter('migrations.jouees'), 6);
   });
 
   test('une adresse IPv6 compte pour tout son /64', () => {

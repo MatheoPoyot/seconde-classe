@@ -426,6 +426,7 @@ export async function purger() {
   await db.query(`DELETE FROM comptes_clos WHERE clos_le < now() - interval '1 year'`);
   await db.query(`DELETE FROM signalements WHERE traite_le < now() - interval '1 year'`);
   await db.query(`DELETE FROM alertes_resultats WHERE vu AND trouve_le < now() - interval '90 days'`);
+  await db.query(`DELETE FROM jetons WHERE expire_le < now() - interval '7 days'`);
   await db.query('DELETE FROM sessions WHERE expire_le < now()');
 }
 
@@ -1198,7 +1199,7 @@ function anonymiser(id) {
   return transaction(async (client) => {
     await client.query('INSERT INTO comptes_clos (utilisateur_id, prenom, email) SELECT id, prenom, email FROM utilisateurs WHERE id = $1', [id]);
     for (const table of ['annonces WHERE vendeur_id', 'sessions WHERE utilisateur_id', 'favoris WHERE utilisateur_id',
-      'alertes WHERE utilisateur_id', 'membres_etablissements WHERE utilisateur_id']) {
+      'alertes WHERE utilisateur_id', 'membres_etablissements WHERE utilisateur_id', 'jetons WHERE utilisateur_id']) {
       await client.query(`DELETE FROM ${table} = $1`, [id]);
     }
     await client.query('DELETE FROM blocages WHERE $1 IN (bloqueur_id, bloque_id)', [id]);
