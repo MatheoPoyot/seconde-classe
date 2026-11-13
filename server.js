@@ -9,7 +9,8 @@ import pg from 'pg';
 import qrcode from 'qrcode-generator';
 import sharp from 'sharp';
 import {
-  article, CATEGORIES, decrire, ETATS, libelleMotif, MOTIFS, MOTIFS_DECISION, MOTIFS_MEMBRE, NIVEAUX, PAR_PAGE, prixTexte, urlPhoto, versRecherche,
+  article, CATEGORIES, decrire, ETATS, libelleMotif, MOTIFS, MOTIFS_DECISION, MOTIFS_MEMBRE, NIVEAUX, PAR_PAGE, prixTexte,
+  rechercheAlerte, criteres, urlPhoto, versRecherche,
 } from './commun.js';
 
 if (!process.env.DATABASE_URL) throw new Error('Définissez DATABASE_URL, par exemple postgres://seconde:motdepasse@localhost/seconde_classe');
@@ -37,7 +38,10 @@ const sur = (s) => (typeof s === 'string' && /^\/(?![/\\])[^\0-\x1f\x7f]*$/.test
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
 const INFOS = new Map(Object.entries({
-  alerte: ['Alerte enregistrée. Retrouvez-la dans votre compte.'],
+  alerte: ['Alerte créée. Les nouvelles annonces qui correspondent apparaîtront sous la cloche, en haut de la page.'],
+  'alerte-modifiee': ['Alerte modifiée.'],
+  'alertes-vues': ['Toutes les annonces de vos alertes sont marquées comme vues.'],
+  'alertes-max': ['Vous suivez déjà 20 alertes. Supprimez-en une pour en créer une autre.', 'erreur'],
   publiee: ['Votre annonce est en ligne.'],
   modifiee: ['Votre annonce est modifiée.'],
   supprimee: ['Votre annonce est supprimée.'],
@@ -121,6 +125,8 @@ export function lireRecherche(p) {
     // « mes » : les établissements que je suis ; sinon le code UAI d'un établissement
     etab: p.etab === 'mes' || (typeof p.etab === 'string' && UAI.test(p.etab)) ? p.etab : '',
     page: Math.min(1000, Math.max(1, parseInt(p.page, 10) || 1)),
+    // une alerte ouverte : ses annonces nouvelles portent un badge
+    alerte: /^\d{1,9}$/.test(p.alerte ?? '') ? Number(p.alerte) : null,
   };
 }
 
@@ -345,7 +351,8 @@ app.use(async (req, res, next) => {
         CASE WHEN u.moderateur THEN (SELECT count(*)::int FROM signalements WHERE traite_le IS NULL) END AS a_moderer,
         (SELECT count(*)::int FROM conversations c WHERE (c.acheteur_id = u.id AND c.non_lu_acheteur) OR (c.vendeur_id = u.id AND c.non_lu_vendeur)) AS non_lus,
         (SELECT count(*)::int FROM favoris f WHERE f.utilisateur_id = u.id) AS nb_favoris,
-        (SELECT count(*)::int FROM membres_etablissements m WHERE m.utilisateur_id = u.id) AS nb_etablissements
+        (SELECT count(*)::int FROM membres_etablissements m WHERE m.utilisateur_id = u.id) AS nb_etablissements,
+        ${NOUVEAUTES} AS nouveautes
       FROM sessions s JOIN utilisateurs u ON u.id = s.utilisateur_id
       WHERE s.jeton = $1 AND s.expire_le > now() AND u.suspendu_le IS NULL AND u.supprime_le IS NULL`, [sha(jeton)]);
   }
@@ -390,6 +397,11 @@ app.param('uai', (req, res, next, uai) => (UAI.test(uai) ? next() : next('route'
 // Adresse complète du site, pour les liens partagés et les aperçus (Nginx transmet Host et le protocole).
 const origine = (req) => `${req.protocol}://${req.get('host')}`;
 
+// Les annonces nouvelles des alertes actives de `u` (encore en ligne), pour la cloche de l'en-tête.
+const NOUVEAUTES = `(SELECT count(DISTINCT ar.annonce_id)::int FROM alertes_resultats ar
+  JOIN alertes al ON al.id = ar.alerte_id JOIN annonces a ON a.id = ar.annonce_id
+  WHERE al.utilisateur_id = u.id AND al.active AND NOT ar.vu AND a.statut <> 'terminee' AND a.masquee_le IS NULL)`;
+
 // Ce qu'une carte d'annonce montre : jamais le lieu de remise, l'établissement ni l'identifiant du vendeur.
 const pourCarte = (a, moi) => ({
   id: a.id, titre: a.titre, mode: a.mode, prix: a.prix, categorie: a.categorie, niveau: a.niveau, etat: a.etat, ville: a.ville,
@@ -399,7 +411,7 @@ const pourCarte = (a, moi) => ({
 // Ce que le navigateur reçoit de `moi` : ni son identifiant, ni ses coordonnées.
 const pourMoi = (moi) => moi && {
   prenom: moi.prenom, ville: moi.ville, situe: moi.lat != null,
-  non_lus: moi.non_lus, nb_favoris: moi.nb_favoris, nb_etablissements: moi.nb_etablissements,
+  non_lus: moi.non_lus, nb_favoris: moi.nb_favoris, nb_etablissements: moi.nb_etablissements, nouveautes: moi.nouveautes,
   ...(moi.moderateur && { moderateur: true, a_moderer: moi.a_moderer }),
 };
 
@@ -413,6 +425,7 @@ export async function purger() {
   await db.query(`DELETE FROM journal_identification WHERE cree_le < now() - interval '1 year'`);
   await db.query(`DELETE FROM comptes_clos WHERE clos_le < now() - interval '1 year'`);
   await db.query(`DELETE FROM signalements WHERE traite_le < now() - interval '1 year'`);
+  await db.query(`DELETE FROM alertes_resultats WHERE vu AND trouve_le < now() - interval '90 days'`);
   await db.query('DELETE FROM sessions WHERE expire_le < now()');
 }
 
@@ -457,13 +470,26 @@ app.get('/', async (req, res) => {
   const p = lireRecherche(req.query);
   // les favoris et les annonces d'une école ne se voient qu'une fois connecté
   if ((p.favoris || p.etab) && !req.moi) return connecte(req, res);
-  const nomEtab = p.etab && p.etab !== 'mes' ? (await un('SELECT nom FROM etablissements WHERE uai = $1', [p.etab]))?.nom : null;
+  const nomEtab = await nomEtablissement(p);
+  // une alerte ouverte : ses annonces pas encore vues portent le badge « Nouveau », puis sont marquées vues
+  let alerte = null, nouveaux = [];
+  if (p.alerte && req.moi) {
+    alerte = await un('SELECT id, texte, recherche FROM alertes WHERE id = $1 AND utilisateur_id = $2', [p.alerte, req.moi.id]);
+    if (alerte) {
+      nouveaux = (await q('UPDATE alertes_resultats SET vu = true WHERE alerte_id = $1 AND NOT vu RETURNING annonce_id', [alerte.id])).map((x) => x.annonce_id);
+      req.moi.nouveautes = (await un(`SELECT ${NOUVEAUTES} AS n FROM utilisateurs u WHERE u.id = $1`, [req.moi.id])).n;
+    }
+  }
   const r = requete();
   const annonces = await q(`SELECT a.*, count(*) OVER ()::int AS total FROM (${annoncesSql(r, req.moi)}) a
     WHERE ${filtres(r, p, req.moi).join(' AND ')} ORDER BY ${TRIS[p.tri]} LIMIT ${PAR_PAGE} OFFSET ${(p.page - 1) * PAR_PAGE}`, r.args);
   rendre(req, res, {
     courant: 'chercher', vue: 'chercher',
-    props: { p, annonces: annonces.map((a) => pourCarte(a, req.moi)), total: annonces[0]?.total ?? 0, info: info(req), nomEtab },
+    props: {
+      p, annonces: annonces.map((a) => pourCarte(a, req.moi)), total: annonces[0]?.total ?? 0, info: info(req), nomEtab, nouveaux,
+      alerte: alerte && { id: alerte.id, texte: alerte.texte, modifiee: rechercheAlerte(p) !== alerte.recherche },
+      creerAlerte: await proposerAlerte(req, p, nomEtab),
+    },
   });
 });
 
@@ -490,7 +516,11 @@ app.get('/annonces/:id', async (req, res) => {
   };
   rendre(req, res, {
     titre: a.titre, courant: 'chercher', vue: 'annonce',
-    props: { a: detail, similaires: similaires.map((s) => pourCarte(s, moi)), info: info(req) },
+    props: {
+      a: detail, similaires: similaires.map((s) => pourCarte(s, moi)), info: info(req),
+      // « Me prévenir des annonces semblables » : même catégorie, même niveau
+      semblables: a.vendeur_id === moi?.id ? null : await proposerAlerte(req, lireRecherche({ cat: a.categorie, niveau: a.niveau }), null),
+    },
     // l'aperçu d'un lien partagé ne montre ni l'école ni le lieu de remise
     partage: {
       description: `${prixTexte(a.mode, a.prix)} · ${a.ville}. ${a.description.slice(0, 150)}`,
@@ -601,25 +631,128 @@ app.post('/annonces/:id/supprimer', connecte, async (req, res) => {
 
 // ——— Alertes ———
 
+const MAX_ALERTES = 20;
+
+const nomEtablissement = async (p) => (p.etab && p.etab !== 'mes' ? (await un('SELECT nom FROM etablissements WHERE uai = $1', [p.etab]))?.nom ?? null : null);
+
+// Ce que montre un bouton « Créer une alerte » : la recherche, le nom proposé, les critères, et l'alerte si elle existe déjà.
+async function proposerAlerte(req, p, nomEtab) {
+  const recherche = rechercheAlerte(p);
+  const existante = req.moi ? await un('SELECT id FROM alertes WHERE utilisateur_id = $1 AND recherche = $2', [req.moi.id, recherche]) : null;
+  return { recherche, nom: decrire(p, nomEtab), criteres: criteres(p, nomEtab), existante: existante?.id ?? null };
+}
+
+const avecInfo = (adresse, code) => {
+  const [chemin, ancre] = adresse.split('#');
+  return `${chemin}${chemin.includes('?') ? '&' : '?'}info=${code}${ancre ? `#${ancre}` : ''}`;
+};
+
+// Créer une alerte (une même recherche n'est suivie qu'une fois). Répond en JSON au front, sinon redirige.
 app.post('/alertes', connecte, async (req, res) => {
   const p = lireRecherche(parse(String(req.form.get('recherche') ?? '')));
-  const recherche = versRecherche({ ...p, page: 1, tri: 'recent', favoris: false });
-  const nomEtab = p.etab && p.etab !== 'mes' ? (await un('SELECT nom FROM etablissements WHERE uai = $1', [p.etab]))?.nom : null;
-  await db.query(`INSERT INTO alertes (utilisateur_id, recherche, texte)
-    SELECT $1, $2, $3 WHERE (SELECT count(*) FROM alertes WHERE utilisateur_id = $1) < 20`, [req.moi.id, recherche, decrire(p, nomEtab)]);
-  res.redirect(303, `/?${recherche ? recherche + '&' : ''}info=alerte`);
+  const recherche = rechercheAlerte(p);
+  const retour = sur(req.form.get('retour')) ?? `/?${recherche}`;
+  const existante = await un('SELECT id, texte FROM alertes WHERE utilisateur_id = $1 AND recherche = $2', [req.moi.id, recherche]);
+  let alerte = existante;
+  if (!alerte) {
+    const { n } = await un('SELECT count(*)::int AS n FROM alertes WHERE utilisateur_id = $1', [req.moi.id]);
+    if (n >= MAX_ALERTES) {
+      return veutJson(req) ? res.status(409).json({ erreur: INFOS.get('alertes-max')[0] }) : res.redirect(303, avecInfo(retour, 'alertes-max'));
+    }
+    const nom = champ(req, 'nom', 80) || decrire(p, await nomEtablissement(p));
+    alerte = await un(`INSERT INTO alertes (utilisateur_id, recherche, texte) VALUES ($1, $2, $3)
+      ON CONFLICT (utilisateur_id, recherche) DO UPDATE SET texte = alertes.texte RETURNING id, texte`, [req.moi.id, recherche, nom]);
+  }
+  if (veutJson(req)) return res.json({ alerte, existait: Boolean(existante) });
+  res.redirect(303, avecInfo(retour, 'alerte'));
 });
 
+app.get('/alertes', connecte, async (req, res) => {
+  const moi = req.moi;
+  const alertes = await q('SELECT id, recherche, texte, active FROM alertes WHERE utilisateur_id = $1 ORDER BY id DESC', [moi.id]);
+  // pour chaque alerte, ses annonces nouvelles encore en ligne : leur nombre, et les 4 plus récentes en cartes
+  const r = requete();
+  const nouvelles = await q(`SELECT * FROM (SELECT ar.alerte_id, a.*, count(*) OVER (PARTITION BY ar.alerte_id)::int AS nb,
+        row_number() OVER (PARTITION BY ar.alerte_id ORDER BY a.cree_le DESC, a.id DESC) AS rang
+      FROM alertes_resultats ar JOIN alertes al ON al.id = ar.alerte_id JOIN (${annoncesSql(r, moi)}) a ON a.id = ar.annonce_id
+      WHERE al.utilisateur_id = ${r.$(moi.id)} AND NOT ar.vu AND a.statut <> 'terminee' AND NOT a.cachee) x WHERE rang <= 4`, r.args);
+  const lues = alertes.map((al) => ({ ...al, p: lireRecherche(parse(al.recherche)) }));
+  const uais = lues.map((al) => al.p.etab).filter((e) => e && e !== 'mes');
+  const noms = new Map((await q('SELECT uai, nom FROM etablissements WHERE uai = ANY($1)', [uais])).map((e) => [e.uai, e.nom]));
+  // une alerte toute prête pour chaque établissement suivi qui n'en a pas encore
+  const suggestions = [];
+  for (const e of await mesEtablissements(moi.id)) {
+    const recherche = rechercheAlerte(lireRecherche({ etab: e.uai }));
+    if (!alertes.some((al) => al.recherche === recherche)) suggestions.push({ recherche, nom: e.nom, criteres: [e.nom], existante: null });
+  }
+  rendre(req, res, {
+    titre: 'Mes alertes', courant: 'alertes', vue: 'alertes',
+    props: {
+      max: MAX_ALERTES, suggestions, info: info(req),
+      alertes: lues.map((al) => {
+        const siennes = nouvelles.filter((a) => a.alerte_id === al.id);
+        return {
+          id: al.id, texte: al.texte, active: al.active, criteres: criteres(al.p, noms.get(al.p.etab)),
+          lien: `/?${al.recherche ? `${al.recherche}&` : ''}alerte=${al.id}`, nb: siennes[0]?.nb ?? 0, annonces: siennes.map((a) => pourCarte(a, moi)),
+        };
+      }),
+    },
+  });
+});
+
+// L'ancienne adresse d'une alerte mène à ses annonces.
 app.get('/alertes/:id', connecte, async (req, res) => {
-  const alerte = await un('UPDATE alertes SET vu_le = now() WHERE id = $1 AND utilisateur_id = $2 RETURNING recherche', [req.params.id, req.moi.id]);
+  const alerte = await un('SELECT id, recherche FROM alertes WHERE id = $1 AND utilisateur_id = $2', [req.params.id, req.moi.id]);
   if (!alerte) return pasTrouve(req, res);
-  res.redirect(303, alerte.recherche ? '/?' + alerte.recherche : '/');
+  res.redirect(303, `/?${alerte.recherche ? `${alerte.recherche}&` : ''}alerte=${alerte.id}`);
+});
+
+app.post('/alertes/vues', connecte, async (req, res) => {
+  await db.query('UPDATE alertes_resultats SET vu = true WHERE NOT vu AND alerte_id IN (SELECT id FROM alertes WHERE utilisateur_id = $1)', [req.moi.id]);
+  res.redirect(303, '/alertes?info=alertes-vues');
+});
+
+// Renommer, mettre en pause ou reprendre, changer les critères, supprimer : toujours sur ses propres alertes.
+app.post('/alertes/:id/renommer', connecte, async (req, res) => {
+  const nom = champ(req, 'nom', 80);
+  if (nom) await db.query('UPDATE alertes SET texte = $1 WHERE id = $2 AND utilisateur_id = $3', [nom, req.params.id, req.moi.id]);
+  res.redirect(303, `/alertes?info=alerte-modifiee#alerte-${req.params.id}`);
+});
+
+app.post('/alertes/:id/pause', connecte, async (req, res) => {
+  await db.query('UPDATE alertes SET active = NOT active WHERE id = $1 AND utilisateur_id = $2', [req.params.id, req.moi.id]);
+  res.redirect(303, `/alertes?info=alerte-modifiee#alerte-${req.params.id}`);
+});
+
+app.post('/alertes/:id/criteres', connecte, async (req, res) => {
+  const alerte = await un('SELECT id FROM alertes WHERE id = $1 AND utilisateur_id = $2', [req.params.id, req.moi.id]);
+  if (!alerte) return pasTrouve(req, res);
+  const recherche = rechercheAlerte(lireRecherche(parse(String(req.form.get('recherche') ?? ''))));
+  // une autre alerte suit déjà ces critères : on garde celle-là
+  const autre = await un('SELECT id FROM alertes WHERE utilisateur_id = $1 AND recherche = $2 AND id <> $3', [req.moi.id, recherche, alerte.id]);
+  if (!autre) await db.query('UPDATE alertes SET recherche = $1 WHERE id = $2', [recherche, alerte.id]);
+  res.redirect(303, `/alertes?info=alerte-modifiee#alerte-${autre?.id ?? alerte.id}`);
 });
 
 app.post('/alertes/:id/supprimer', connecte, async (req, res) => {
   await db.query('DELETE FROM alertes WHERE id = $1 AND utilisateur_id = $2', [req.params.id, req.moi.id]);
-  res.redirect(303, '/compte');
+  res.redirect(303, '/alertes');
 });
+
+// Une annonce publiée ou modifiée : les alertes actives des autres membres auxquelles elle correspond la reçoivent.
+// Mêmes critères que la recherche (filtres), vus par le propriétaire de l'alerte : sa ville pour la distance, ses établissements.
+// shortcut: une requête par alerte active à chaque dépôt ; regrouper si le site dépasse quelques milliers d'alertes.
+async function rapprocher(annonceId) {
+  const alertes = await q(`SELECT al.id, al.recherche, u.id AS uid, u.lat, u.lon FROM alertes al JOIN utilisateurs u ON u.id = al.utilisateur_id
+    WHERE al.active AND u.suspendu_le IS NULL AND u.supprime_le IS NULL AND u.id <> (SELECT vendeur_id FROM annonces WHERE id = $1)`, [annonceId]);
+  for (const al of alertes) {
+    const proprietaire = { id: al.uid, lat: al.lat, lon: al.lon };
+    const r = requete();
+    const w = [...filtres(r, lireRecherche(parse(al.recherche)), proprietaire), `a.id = ${r.$(annonceId)}`];
+    await db.query(`INSERT INTO alertes_resultats (alerte_id, annonce_id) SELECT ${r.$(al.id)}, a.id FROM (${annoncesSql(r, proprietaire)}) a
+      WHERE ${w.join(' AND ')} ON CONFLICT DO NOTHING`, r.args);
+  }
+}
 
 // ——— Donner ———
 
@@ -694,12 +827,14 @@ app.post('/donner', connecte, async (req, res) => {
         photo_type = coalesce($16, photo_type), photo_maj = CASE WHEN $14::bytea IS NULL THEN photo_maj ELSE now() END, uai = $17
       WHERE id = $18 AND vendeur_id = $1`, [...valeurs, f.id]);
     await tracer(req, 'modification', `annonce:${f.id}`);
+    await rapprocher(f.id);
   } else {
     const { id } = await un(`INSERT INTO annonces (vendeur_id, titre, mode, prix, categorie, niveau, etat, description, ville, lat, lon, remise,
         recherche, photo, photo_mini, photo_type, photo_maj, uai)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
         CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END, $17) RETURNING id`, valeurs);
     await tracer(req, 'annonce', `annonce:${id}`);
+    await rapprocher(id);
     noter('annonce', req.moi.id);
   }
   res.redirect(303, `/donner/mes?info=${f.id ? 'modifiee' : 'publiee'}`);
@@ -834,12 +969,7 @@ const pageConnexion = (req, res, { inscription = false, v: valeurs = {}, erreurs
 async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrouve = {}) {
   const moi = req.moi;
   const etablissements = await mesEtablissements(moi.id);
-  const alertes = await q('SELECT id, recherche, texte, vu_le FROM alertes WHERE utilisateur_id = $1 ORDER BY id', [moi.id]);
-  for (const al of alertes) {
-    const r = requete();
-    const w = [...filtres(r, lireRecherche(parse(al.recherche)), moi), `a.cree_le > ${r.$(al.vu_le)}`, `a.vendeur_id <> ${r.$(moi.id)}`];
-    al.nouvelles = (await un(`SELECT count(*)::int AS n FROM (${annoncesSql(r, moi)}) a WHERE ${w.join(' AND ')}`, r.args)).n;
-  }
+  const { n: nbAlertes } = await un('SELECT count(*)::int AS n FROM alertes WHERE utilisateur_id = $1', [moi.id]);
   const avis = await q(`SELECT a.note, a.texte, u.prenom AS auteur FROM avis a JOIN utilisateurs u ON u.id = a.auteur_id
     WHERE a.cible_id = $1 ORDER BY a.cree_le DESC LIMIT 50`, [moi.id]);
   const { recherche, trouves } = annuaireTrouve;
@@ -847,7 +977,7 @@ async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrou
     titre: 'Mon compte', courant: 'compte', statut, vue: 'compte',
     props: {
       v: valeurs, erreurs, avis, info: info(req), etablissements, recherche,
-      alertes: alertes.map((al) => ({ id: al.id, texte: al.texte, nouvelles: al.nouvelles })),
+      alertes: { nb: nbAlertes, nouveautes: moi.nouveautes },
       trouves,
     },
   });
@@ -904,6 +1034,7 @@ app.get('/etablissements/:uai', async (req, res) => {
     props: {
       e: { uai: e.uai, nom: e.nom, type: e.type, commune: e.commune, familles: e.familles, en_cours: e.en_cours, membre: e.membre },
       annonces: annonces.map((a) => pourCarte(a, moi)), adresse: origine(req), info: info(req),
+      alerte: moi && e.membre ? await proposerAlerte(req, lireRecherche({ etab: e.uai }), e.nom) : null,
     },
     partage: {
       titre: `Les familles ${article(e.nom)}${e.nom} sur Seconde Classe`,
@@ -1088,7 +1219,7 @@ app.get('/compte/export', connecte, async (req, res) => {
         extract(epoch FROM photo_maj)::bigint AS photo_v FROM annonces WHERE vendeur_id = $1 ORDER BY id`, [id]))
       .map(({ photo_v, ...a }) => ({ ...a, photo: photo_v ? origine(req) + urlPhoto({ id: a.id, photo_v }) : null })),
     favoris: await q('SELECT a.id, a.titre FROM favoris f JOIN annonces a ON a.id = f.annonce_id WHERE f.utilisateur_id = $1', [id]),
-    alertes: await q('SELECT texte, recherche FROM alertes WHERE utilisateur_id = $1 ORDER BY id', [id]),
+    alertes: await q('SELECT texte, recherche, active, cree_le FROM alertes WHERE utilisateur_id = $1 ORDER BY id', [id]),
     conversations: await q(`SELECT coalesce(a.titre, c.titre_annonce) AS annonce, o.prenom AS avec,
         json_agg(json_build_object('de_moi', m.auteur_id = $1, 'texte', m.texte, 'date', m.cree_le) ORDER BY m.id) AS messages
       FROM conversations c LEFT JOIN annonces a ON a.id = c.annonce_id

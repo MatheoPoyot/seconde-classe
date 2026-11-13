@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import { Bell, Download, Eye, EyeOff, LogOut, School, ShieldCheck, Star, Trash2, UserRound, X } from 'lucide-react';
-import { pluriel } from '../../commun.js';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { useMonte } from '@/lib/monte';
@@ -78,7 +76,6 @@ export function Connexion({ inscription, v = {}, erreurs = {}, suite }: {
   );
 }
 
-type Alerte = { id: number; texte: string; nouvelles: number };
 type Avis = { note: number; texte: string; auteur: string };
 
 function Section({ id, titre, intro, Icone, children, className }: {
@@ -99,7 +96,7 @@ const ligne = 'flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b py-
 const lienTexte = 'font-bold text-bleu underline-offset-4 hover:underline';
 
 export function Compte({ v, erreurs, alertes, avis, info, etablissements, recherche = '', trouves, moi }: {
-  v: { prenom: string; ville: string }; erreurs: Erreurs; alertes: Alerte[]; avis: Avis[]; info?: InfoT; etablissements: EtablissementCourt[];
+  v: { prenom: string; ville: string }; erreurs: Erreurs; alertes: { nb: number; nouveautes: number }; avis: Avis[]; info?: InfoT; etablissements: EtablissementCourt[];
   recherche?: string; trouves?: Suggestion[] | null; moi: Moi;
 }) {
   const rubriques = [['profil', 'Profil'], ['etablissements', 'Mes établissements'], ['alertes', 'Mes alertes'], ['avis', 'Avis reçus'], ['donnees', 'Mes données'], ['suppression', 'Supprimer mon compte']];
@@ -152,22 +149,15 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
             {etablissements.length < 3 && <ChercheEtablissement recherche={recherche} trouves={trouves} />}
           </Section>
 
-          <Section id="alertes" titre="Mes alertes" Icone={Bell}>
-            {alertes.length === 0 ? (
-              <p>Aucune alerte pour l’instant. Créez-en une depuis <a href="/" className={lienTexte}>Chercher</a>.</p>
-            ) : (
-              <ul>
-                {alertes.map((al) => (
-                  <li key={al.id} className={ligne}>
-                    <a href={`/alertes/${al.id}`} className={cn(lienTexte, 'flex-1')}>{al.texte}</a>
-                    {al.nouvelles > 0 && <Badge variant="secondary">{pluriel(al.nouvelles, 'nouvelle')}</Badge>}
-                    <form method="post" action={`/alertes/${al.id}/supprimer`}>
-                      <Button type="submit" variant="ghost" size="sm" aria-label={`Retirer l’alerte : ${al.texte}`}><X aria-hidden="true" />Retirer</Button>
-                    </form>
-                  </li>
-                ))}
-              </ul>
-            )}
+          <Section id="alertes" titre="Mes alertes" Icone={Bell}
+            intro="Vos recherches suivies : chaque nouvel objet qui correspond apparaît sous la cloche, en haut de la page.">
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="mr-auto">
+                {alertes.nb === 0 ? 'Aucune alerte pour l’instant.'
+                  : `${alertes.nb} alerte${alertes.nb > 1 ? 's' : ''}${alertes.nouveautes ? `, ${alertes.nouveautes} nouvelle${alertes.nouveautes > 1 ? 's' : ''} annonce${alertes.nouveautes > 1 ? 's' : ''}` : ''}.`}
+              </p>
+              <a href="/alertes" className={buttonVariants({ variant: 'outline' })}><Bell aria-hidden="true" />{alertes.nb ? 'Gérer mes alertes' : 'Créer une alerte'}</a>
+            </div>
           </Section>
 
           <Section id="avis" titre="Avis reçus" Icone={Star}>

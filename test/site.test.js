@@ -76,7 +76,7 @@ if (!url) {
 
   test('migrations : rejouées sans effet', async () => {
     await migrer(db);
-    assert.equal(await compter('migrations.jouees'), 4);
+    assert.equal(await compter('migrations.jouees'), 5);
   });
 
   test('une adresse IPv6 compte pour tout son /64', () => {
@@ -226,11 +226,11 @@ if (!url) {
     r = await noe(`/annonces/${calc}/signaler`, form({ motif: 'arnaque' }));
     assert.equal(r.lieu, `/annonces/${calc}?info=signalement`);
     assert.equal(await compter('signalements'), 1);
-    r = await noe('/alertes', form({ recherche: 'q=cahier', retour: '/' }));
+    r = await noe('/alertes', form({ recherche: 'q=cahier', retour: '/?q=cahier' }));
     assert.equal(r.lieu, '/?q=cahier&info=alerte');
     await ines('/donner', form({ mode: 'don', titre: 'Lot de cahiers neufs', categorie: 'cahiers', niveau: 'Primaire',
       etat: 'Neuf', description: 'Dix cahiers.', ville: 'Nantes', remise: 'École' }));
-    assert.match((await noe('/compte')).page, /1 nouvelle/);
+    assert.match((await noe('/alertes')).page, /1 nouvelle annonce/);
 
     // vendu : sort de la recherche
     await ines(`/annonces/${calc}/statut`, form({ statut: 'terminee' }));
@@ -493,5 +493,77 @@ if (!url) {
     assert.ok(json.journal_identification.some((j) => j.operation === 'inscription' && j.ip));
     assert.doesNotMatch(JSON.stringify(json), /max@exemple\.fr|modo@exemple\.fr/, 'jamais l’adresse des autres');
     assert.equal((await anonyme('/compte/export')).statut, 303);
+  });
+
+  test('alertes', async () => {
+    const pia = visiteur(), leo = visiteur();
+    await inscrire(pia, 'Pia', 'pia@exemple.fr', 'motdepasse1');
+    await inscrire(leo, 'Léo', 'leo@exemple.fr', 'motdepasse2');
+    const json = { accept: 'application/json' };
+    const creer = (recherche, nom) => pia('/alertes', form({ recherche, ...(nom && { nom }) }), json);
+
+    // créer depuis le front : une même recherche n'est suivie qu'une fois
+    let r = await creer('cat=calculatrices&niveau=Lyc%C3%A9e&page=3&tri=prix');
+    const { alerte } = JSON.parse(r.page);
+    assert.equal(alerte.texte, 'Calculatrices, Lycée');
+    r = await creer('niveau=Lyc%C3%A9e&cat=calculatrices', 'Autre nom');
+    assert.deepEqual(JSON.parse(r.page), { alerte, existait: true });
+    assert.equal(await compterOu('alertes', `recherche = 'cat=calculatrices&niveau=Lyc%C3%A9e'`), 1);
+
+    // 20 alertes au plus, avec un vrai message
+    const idPia = (await db.query(`SELECT id FROM utilisateurs WHERE email = 'pia@exemple.fr'`)).rows[0].id;
+    await db.query(`INSERT INTO alertes (utilisateur_id, recherche, texte) SELECT $1, 'q=essai' || n, 'Essai' FROM generate_series(1, 19) n`, [idPia]);
+    r = await creer('cat=livres');
+    assert.equal(r.statut, 409);
+    assert.match(JSON.parse(r.page).erreur, /déjà 20 alertes/);
+    assert.equal((await pia('/alertes', form({ recherche: 'cat=livres', retour: '/?cat=livres' }))).lieu, '/?cat=livres&info=alertes-max');
+    await db.query(`DELETE FROM alertes WHERE utilisateur_id = $1 AND recherche LIKE 'q=essai%'`, [idPia]);
+
+    // une annonce publiée par un autre membre, et qui correspond, arrive dans l'alerte ; pas les autres
+    const deposer = (qui, titre, categorie, niveau) => qui('/donner', form({ mode: 'don', titre, categorie, niveau, etat: 'Bon état',
+      description: 'Bon état général.', ville: 'Nantes', remise: 'Devant le lycée' }));
+    await deposer(leo, 'Calculatrice graphique Numworks', 'calculatrices', 'Terminale');
+    await deposer(leo, 'Dictionnaire de latin', 'livres', 'Lycée');
+    await deposer(pia, 'Calculatrice Casio de Pia', 'calculatrices', 'Lycée');
+    const resultats = (await db.query(`SELECT a.titre FROM alertes_resultats ar JOIN annonces a ON a.id = ar.annonce_id WHERE ar.alerte_id = $1`, [alerte.id])).rows;
+    assert.deepEqual(resultats.map((x) => x.titre), ['Calculatrice graphique Numworks'], '« Lycée » trouve aussi la Terminale ; jamais sa propre annonce');
+
+    // la cloche, la page Mes alertes, puis le badge « Nouveau » à l'ouverture
+    assert.match((await pia('/')).page, /aria-label="Alertes, 1 nouvelle annonce"/);
+    r = await pia('/alertes');
+    assert.match(r.page, /Calculatrices, Lycée/);
+    assert.match(r.page, /Calculatrice graphique Numworks/);
+    r = await pia(`/?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`);
+    assert.match(r.page, />Nouveau</);
+    assert.match(r.page, /1 nouvelle annonce depuis votre dernière visite/);
+    assert.doesNotMatch(r.page, /aria-label="Alertes, 1 nouvelle annonce"/, 'la cloche se vide une fois l’alerte ouverte');
+    assert.doesNotMatch((await pia(`/?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`)).page, />Nouveau</);
+    assert.equal((await leo(`/?alerte=${alerte.id}`)).statut, 200, 'l’alerte d’une autre ne s’ouvre pas');
+    assert.doesNotMatch((await leo(`/?alerte=${alerte.id}`)).page, /Alerte ouverte/);
+
+    // en pause : plus rien n'arrive ; reprendre, renommer, changer les critères, supprimer
+    assert.equal((await pia(`/alertes/${alerte.id}/pause`, form({}))).lieu, `/alertes?info=alerte-modifiee#alerte-${alerte.id}`);
+    await deposer(leo, 'Calculatrice TI-83', 'calculatrices', 'Seconde');
+    assert.equal(await compterOu('alertes_resultats', 'alerte_id = $1', [alerte.id]), 1);
+    assert.match((await pia('/alertes')).page, /En pause/);
+    await pia(`/alertes/${alerte.id}/pause`, form({}));
+    await pia(`/alertes/${alerte.id}/renommer`, form({ nom: 'Calculatrices du lycée' }));
+    await pia(`/alertes/${alerte.id}/criteres`, form({ recherche: 'cat=calculatrices' }));
+    assert.deepEqual((await db.query('SELECT texte, recherche, active FROM alertes WHERE id = $1', [alerte.id])).rows[0],
+      { texte: 'Calculatrices du lycée', recherche: 'cat=calculatrices', active: true });
+    assert.match((await pia(`/?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`)).page, /Enregistrer ces critères/);
+
+    // depuis une annonce : « Me prévenir des annonces semblables » ; depuis un établissement suivi : ses annonces
+    const dico = (await db.query(`SELECT id FROM annonces WHERE titre = 'Dictionnaire de latin'`)).rows[0].id;
+    assert.match((await pia(`/annonces/${dico}`)).page, /Me prévenir des annonces semblables/);
+    assert.match((await pia(`/annonces/${dico}`)).page, /name="recherche" value="cat=livres&amp;niveau=Lyc%C3%A9e"/);
+
+    // purge : les résultats vus depuis plus de 90 jours
+    await db.query(`UPDATE alertes_resultats SET vu = true, trouve_le = now() - interval '100 days' WHERE alerte_id = $1`, [alerte.id]);
+    const { purger } = await import('../server.js');
+    await purger();
+    assert.equal(await compterOu('alertes_resultats', 'alerte_id = $1', [alerte.id]), 0);
+    assert.equal((await pia(`/alertes/${alerte.id}/supprimer`, form({}))).lieu, '/alertes');
+    assert.equal(await compterOu('alertes', 'id = $1', [alerte.id]), 0);
   });
 }

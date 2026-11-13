@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { useMonte } from '@/lib/monte';
 import { Page } from '../composants/Cadre';
 import { GrilleAnnonces } from '../composants/CarteAnnonce';
+import { BoutonAlerte, type Proposition } from '../composants/BoutonAlerte';
 import { Info } from '../composants/Info';
 import { QR } from '../composants/QR';
 import type { Carte, Info as InfoT, Moi } from '../types';
@@ -45,7 +46,9 @@ function Partage({ lien, invitation, uai }: { lien: string; invitation: string; 
   );
 }
 
-export function Etablissement({ e, annonces, adresse, info, moi }: { e: Etab; annonces: Carte[]; adresse: string; info?: InfoT; moi: Moi | null }) {
+export function Etablissement({ e, annonces, adresse, info, moi, alerte }: {
+  e: Etab; annonces: Carte[]; adresse: string; info?: InfoT; moi: Moi | null; alerte: Proposition | null;
+}) {
   const de = article(e.nom);
   const lien = `${adresse}/etablissements/${e.uai}`;
   const invitation = `Je donne et revends les fournitures de nos enfants sur Seconde Classe. Rejoignez les familles ${de}${e.nom} : ${lien}`;
@@ -80,8 +83,9 @@ export function Etablissement({ e, annonces, adresse, info, moi }: { e: Etab; an
           )}
           <section aria-labelledby="leurs-annonces" className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="leurs-annonces" className="text-xl font-bold">Leurs annonces</h2>
+              <h2 id="leurs-annonces" className="mr-auto text-xl font-bold">Leurs annonces</h2>
               {e.en_cours > annonces.length && <a href={`/?etab=${e.uai}`} className={lienTexte}>{`Voir les ${e.en_cours} annonces`}</a>}
+              {alerte && <BoutonAlerte proposition={alerte} connecte retour={`/etablissements/${e.uai}`} libelle="Être prévenu des nouvelles annonces" />}
             </div>
             {annonces.length > 0
               ? <GrilleAnnonces annonces={annonces} retour={`/etablissements/${e.uai}`} connecte />

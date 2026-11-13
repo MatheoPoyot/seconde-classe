@@ -12,7 +12,8 @@ export const distance = (km: string | null) => (km == null ? null : Number(km) <
 
 // Une annonce dans une grille. Toute la carte mène à l'annonce ; le cœur est un bouton à part.
 // `photo` : une adresse locale (blob:) pour l'aperçu pendant le dépôt.
-export function CarteAnnonce({ a, retour, connecte, photo }: { a: Carte; retour: string; connecte: boolean; photo?: string }) {
+// `nouveau` : arrivée depuis la dernière visite d'une alerte.
+export function CarteAnnonce({ a, retour, connecte, photo, nouveau = false }: { a: Carte; retour: string; connecte: boolean; photo?: string; nouveau?: boolean }) {
   const quand = useQuand();
   const lieu = [a.ville, distance(a.km)].filter(Boolean).join(', ');
   return (
@@ -25,7 +26,10 @@ export function CarteAnnonce({ a, retour, connecte, photo }: { a: Carte; retour:
             <IconeCategorie id={a.categorie} className="size-16" strokeWidth={1.25} />
           </div>
         )}
-        {a.statut === 'reservee' && <Badge variant="outline" className="absolute top-2 left-2">Réservé</Badge>}
+        <div className="absolute top-2 left-2 flex flex-col items-start gap-1">
+          {nouveau && <Badge variant="secondary">Nouveau</Badge>}
+          {a.statut === 'reservee' && <Badge variant="outline">Réservé</Badge>}
+        </div>
       </div>
       <div className="flex flex-1 flex-col gap-1 p-3">
         <Prix mode={a.mode} prix={a.prix} />
@@ -43,10 +47,12 @@ export function CarteAnnonce({ a, retour, connecte, photo }: { a: Carte; retour:
   );
 }
 
-export function GrilleAnnonces({ annonces, retour, connecte, className }: { annonces: Carte[]; retour: string; connecte: boolean; className?: string }) {
+export function GrilleAnnonces({ annonces, retour, connecte, className, nouveaux = [] }: {
+  annonces: Carte[]; retour: string; connecte: boolean; className?: string; nouveaux?: number[];
+}) {
   return (
     <div className={cn('grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4', className)}>
-      {annonces.map((a) => <CarteAnnonce key={a.id} a={a} retour={retour} connecte={connecte} />)}
+      {annonces.map((a) => <CarteAnnonce key={a.id} a={a} retour={retour} connecte={connecte} nouveau={nouveaux.includes(a.id)} />)}
     </div>
   );
 }
