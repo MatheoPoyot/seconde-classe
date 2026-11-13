@@ -1,6 +1,7 @@
 import { Heart, MapPin } from 'lucide-react';
 import { urlPhoto } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
 import { useQuand } from '../horloge';
 import type { Carte } from '../types';
 import { IconeCategorie } from './IconeCategorie';
@@ -52,9 +53,9 @@ export function CarteAnnonce({ a, retour, connecte }: { a: Carte; retour: string
   );
 }
 
-export function GrilleAnnonces({ annonces, retour, connecte }: { annonces: Carte[]; retour: string; connecte: boolean }) {
+export function GrilleAnnonces({ annonces, retour, connecte, className }: { annonces: Carte[]; retour: string; connecte: boolean; className?: string }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
+    <div className={cn('grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4', className)}>
       {annonces.map((a) => <CarteAnnonce key={a.id} a={a} retour={retour} connecte={connecte} />)}
     </div>
   );

@@ -343,6 +343,12 @@ app.param('uai', (req, res, next, uai) => (UAI.test(uai) ? next() : next('route'
 // Adresse complète du site, pour les liens partagés et les aperçus (Nginx transmet Host et le protocole).
 const origine = (req) => `${req.protocol}://${req.get('host')}`;
 
+// Ce qu'une carte d'annonce montre : jamais le lieu de remise, l'établissement ni l'identifiant du vendeur.
+const pourCarte = (a, moi) => ({
+  id: a.id, titre: a.titre, mode: a.mode, prix: a.prix, categorie: a.categorie, niveau: a.niveau, etat: a.etat, ville: a.ville,
+  statut: a.statut, cree_le: a.cree_le, photo_v: a.photo_v, km: a.km, favori: a.favori, mien: a.vendeur_id === moi?.id,
+});
+
 // Ce que le navigateur reçoit de `moi` : ni son identifiant, ni ses coordonnées.
 const pourMoi = (moi) => moi && {
   prenom: moi.prenom, ville: moi.ville, situe: moi.lat != null,
@@ -385,8 +391,8 @@ app.get('/', async (req, res) => {
   const annonces = await q(`SELECT a.*, count(*) OVER ()::int AS total FROM (${annoncesSql(r, req.moi)}) a
     WHERE ${filtres(r, p, req.moi).join(' AND ')} ORDER BY ${TRIS[p.tri]} LIMIT ${PAR_PAGE} OFFSET ${(p.page - 1) * PAR_PAGE}`, r.args);
   rendre(req, res, {
-    courant: 'chercher',
-    contenu: v.chercher({ p, moi: req.moi, annonces, total: annonces[0]?.total ?? 0, info: info(req), nomEtab }),
+    courant: 'chercher', vue: 'chercher',
+    props: { p, annonces: annonces.map((a) => pourCarte(a, req.moi)), total: annonces[0]?.total ?? 0, info: info(req), nomEtab },
   });
 });
 
