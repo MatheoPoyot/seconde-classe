@@ -274,7 +274,7 @@ app.use((req, res, next) => {
   // le nonce n'autorise que la feuille de style que Radix ajoute pour bloquer le défilement derrière une fenêtre
   res.locals.nonce = randomBytes(16).toString('base64');
   res.set({
-    'Content-Security-Policy': `default-src 'self'; style-src 'self' 'nonce-${res.locals.nonce}'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'`,
+    'Content-Security-Policy': `default-src 'self'; style-src 'self' 'nonce-${res.locals.nonce}'; img-src 'self' blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'`,
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'same-origin',
@@ -515,7 +515,12 @@ app.post('/alertes/:id/supprimer', connecte, async (req, res) => {
 async function pageDonner(req, res, f, erreurs, statut = 200, photoPerdue = false, etablissements) {
   const { n } = await un('SELECT count(*)::int AS n FROM annonces WHERE vendeur_id = $1', [req.moi.id]);
   etablissements ??= await mesEtablissements(req.moi.id);
-  rendre(req, res, { titre: 'Donner', courant: 'donner', statut, contenu: v.donner({ f, erreurs, nbMes: n, photoPerdue, etablissements }) });
+  const champs = ['mode', 'prix', 'titre', 'categorie', 'niveau', 'etat', 'description', 'ville', 'remise', 'uai'];
+  const formulaire = { id: f.id ?? null, photo_v: f.photo_v ?? null, ...Object.fromEntries(champs.map((c) => [c, f[c] ?? ''])) };
+  rendre(req, res, {
+    titre: 'Donner', courant: 'donner', statut, vue: 'donner',
+    props: { f: formulaire, erreurs, nbMes: n, photoPerdue, etablissements },
+  });
 }
 
 app.get('/donner', connecte, async (req, res) => {
@@ -588,10 +593,11 @@ app.post('/donner', connecte, async (req, res) => {
 });
 
 app.get('/donner/mes', connecte, async (req, res) => {
-  const annonces = await q(`SELECT id, titre, mode, prix, statut FROM annonces WHERE vendeur_id = $1 ORDER BY cree_le DESC`, [req.moi.id]);
+  const annonces = await q(`SELECT id, titre, mode, prix, statut, categorie, extract(epoch FROM photo_maj)::bigint AS photo_v
+    FROM annonces WHERE vendeur_id = $1 ORDER BY cree_le DESC`, [req.moi.id]);
   rendre(req, res, {
-    titre: 'Mes annonces', courant: 'donner',
-    contenu: v.mesAnnonces({ annonces, supprimer: Number(req.query.supprimer), info: info(req) }),
+    titre: 'Mes annonces', courant: 'donner', vue: 'mesAnnonces',
+    props: { annonces, supprimer: Number(req.query.supprimer), info: info(req) },
   });
 });
 

@@ -4,12 +4,15 @@ import { Horloge } from './horloge';
 import type { Moi } from './types';
 import { Annonce } from './vues/Annonce';
 import { Chercher } from './vues/Chercher';
+import { Donner, MesAnnonces } from './vues/Donner';
 import { Erreur } from './vues/Erreur';
 
 // Chaque vue reçoit ses props (choisies par server.js) et `moi`.
 const VUES: Record<string, ComponentType<any>> = {
   annonce: Annonce,
   chercher: Chercher,
+  donner: Donner,
+  mesAnnonces: MesAnnonces,
   erreur: Erreur,
 };
 
