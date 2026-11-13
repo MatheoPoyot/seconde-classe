@@ -13,6 +13,7 @@
     "types": "tsc --noEmit",
     "migrer": "node migrer.js",
     "moderateur": "node moderateur.js",
+    "recapitulatif": "node taches.js recapitulatif",
     "pretest": "npm run build",
     "test": "node --test"
   },

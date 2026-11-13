@@ -61,10 +61,13 @@ if (!url) {
   const adresse = `http://127.0.0.1:${serveur.address().port}`;
   after(() => { serveur.close(); return db.end(); });
 
+  // Chaque visiteur a sa propre adresse, transmise comme le fait Nginx : les limites par réseau valent par famille.
+  let reseaux = 0;
   const visiteur = () => {
     let cookie = '';
+    const ip = `198.51.100.${++reseaux}`;
     return async (chemin, corps, entetes = {}) => {
-      const r = await fetch(adresse + chemin, { method: corps ? 'POST' : 'GET', body: corps, headers: { cookie, ...entetes }, redirect: 'manual' });
+      const r = await fetch(adresse + chemin, { method: corps ? 'POST' : 'GET', body: corps, headers: { cookie, 'x-forwarded-for': ip, ...entetes }, redirect: 'manual' });
       cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie;
       return { statut: r.status, lieu: r.headers.get('location'), type: r.headers.get('content-type'), page: await r.text(), cookie };
     };
@@ -611,6 +614,78 @@ if (!url) {
     assert.equal(r.lieu, '/compte?info=deconnecte-partout');
     assert.match((await vicAilleurs('/compte')).page, /Se connecter/);
     assert.match((await vic2(r.lieu)).page, /Vous êtes déconnecté de tous vos appareils/);
+  });
+
+  test('e-mails : notifications', async () => {
+    const ana = visiteur(), ben = visiteur(), mod = visiteur(), anonyme = visiteur();
+    await inscrire(ana, 'Ana', 'ana@exemple.fr', 'motdepasse1');
+    await inscrire(ben, 'Ben', 'ben@exemple.fr', 'motdepasse1');
+    await inscrire(mod, 'Mona', 'mona@exemple.fr', 'motdepasse1');
+    await db.query(`UPDATE utilisateurs SET moderateur = true WHERE email = 'mona@exemple.fr'`);
+    // les e-mails partent après la réponse : on les attend un instant
+    const attendre = async (condition) => { for (let i = 0; i < 100 && !condition(); i++) await new Promise((ok) => setTimeout(ok, 20)); return condition(); };
+    const pour = (email) => envoyes.filter((e) => e.a === email);
+    const deposer = (titre) => ana('/donner', form({ mode: 'don', titre, categorie: 'tenues', niveau: 'Primaire', etat: 'Bon état',
+      description: 'Taille 8 ans.', ville: 'Nantes', remise: 'Devant l’école' }));
+    await deposer('Blouse de peinture');
+    const blouse = (await db.query(`SELECT id FROM annonces WHERE titre = 'Blouse de peinture'`)).rows[0].id;
+
+    // un nouveau message : un e-mail, sans le texte du message, au plus un par heure et par conversation
+    let r = await ben(`/annonces/${blouse}/contacter`, form({ texte: 'Bonjour, toujours disponible ? Mon code secret 1234' }));
+    const conv = r.lieu.match(/\d+/)[0];
+    assert.ok(await attendre(() => pour('ana@exemple.fr').some((e) => e.sujet === 'Ben vous a écrit sur Seconde Classe')));
+    const notif = pour('ana@exemple.fr').find((e) => e.sujet === 'Ben vous a écrit sur Seconde Classe');
+    assert.match(notif.texte, new RegExp(`/messages/${conv}`));
+    assert.doesNotMatch(notif.texte + notif.html, /code secret/, 'jamais le contenu du message');
+    await ben(`/messages/${conv}`, form({ texte: 'Je peux passer demain.' }));
+    await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(pour('ana@exemple.fr').filter((e) => e.sujet.includes('vous a écrit')).length, 1);
+    // une heure plus tard, et toujours non lu : un nouvel e-mail
+    await db.query(`UPDATE conversations SET notifie_vendeur_le = now() - interval '2 hours' WHERE id = $1`, [conv]);
+    await ben(`/messages/${conv}`, form({ texte: 'Toujours là ?' }));
+    assert.ok(await attendre(() => pour('ana@exemple.fr').filter((e) => e.sujet.includes('vous a écrit')).length === 2));
+
+    // se désabonner depuis l'e-mail : la page demande confirmation, la messagerie le fait en un clic
+    const desabonnement = new URL(notif.desabonnement).pathname + new URL(notif.desabonnement).search;
+    assert.match((await anonyme(desabonnement)).page, /Ne plus les recevoir/);
+    assert.equal((await db.query(`SELECT courriel_messages FROM utilisateurs WHERE email = 'ana@exemple.fr'`)).rows[0].courriel_messages, true);
+    r = await anonyme(desabonnement, 'List-Unsubscribe=One-Click', { 'content-type': 'application/x-www-form-urlencoded' });
+    assert.match(r.page, /C’est fait/);
+    await db.query(`UPDATE conversations SET notifie_vendeur_le = NULL WHERE id = $1`, [conv]);
+    await ben(`/messages/${conv}`, form({ texte: 'Allô ?' }));
+    await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(pour('ana@exemple.fr').filter((e) => e.sujet.includes('vous a écrit')).length, 2);
+    assert.equal((await anonyme('/courriels/0123456789abcdef0123456789abcdef?type=messages', form({}))).statut, 404);
+
+    // le récapitulatif quotidien : un e-mail regroupé, jamais deux fois la même annonce, rien s'il n'y a rien
+    await ben('/alertes', form({ recherche: 'cat=tenues' }));
+    await deposer('Tenue de sport 8 ans');
+    await deposer('Blouse bleue');
+    const { envoyerRecapitulatifs } = await import('../server.js');
+    assert.ok(await envoyerRecapitulatifs() >= 1);
+    const recap = pour('ben@exemple.fr').find((e) => e.sujet === '2 nouvelles annonces pour vos alertes');
+    assert.match(recap.texte, /Tenue de sport 8 ans/);
+    assert.match(recap.texte, /Blouse bleue/);
+    assert.doesNotMatch(recap.texte, /Blouse de peinture/, 'déposée avant l’alerte');
+    assert.match(recap.desabonnement, /type=alertes/);
+    const recapsBen = () => pour('ben@exemple.fr').filter((e) => e.sujet.includes('pour vos alertes')).length;
+    await envoyerRecapitulatifs();
+    assert.equal(recapsBen(), 1, 'rien de nouveau : rien');
+    await ben('/compte/courriels', form({ messages: 'oui' }));
+    await deposer('Short de sport');
+    await envoyerRecapitulatifs();
+    assert.equal(recapsBen(), 1, 'récapitulatif désactivé');
+
+    // modération : accusé de réception au visiteur, puis la décision à l'autrice et au visiteur
+    await anonyme(`/annonces/${blouse}/signaler`, form({ motif: 'interdit', texte: 'Annonce de démonstration interdite.', nom: 'Lou Blanc', email: 'lou.blanc@exemple.fr', bonne_foi: 'oui' }));
+    assert.ok(await attendre(() => pour('lou.blanc@exemple.fr').some((e) => e.sujet === 'Votre signalement est bien reçu')));
+    r = await mod('/moderation/decisions', form({ cle: `annonce:${blouse}`, action: 'masquer', motif: 'interdit', explication: 'Objet hors du périmètre des fournitures scolaires.' }));
+    assert.equal(r.lieu, '/moderation?info=decision');
+    assert.ok(await attendre(() => pour('ana@exemple.fr').some((e) => e.sujet === 'Une de vos annonces a été retirée')));
+    const retrait = pour('ana@exemple.fr').find((e) => e.sujet === 'Une de vos annonces a été retirée');
+    assert.match(retrait.texte, /Motif : Objet interdit ou dangereux\./);
+    assert.match(retrait.texte, /Objet hors du périmètre/);
+    assert.ok(await attendre(() => pour('lou.blanc@exemple.fr').some((e) => /l’annonce a été retirée du site/.test(e.texte))));
   });
 
   test('alertes', async () => {

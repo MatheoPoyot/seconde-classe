@@ -53,6 +53,7 @@ const INFOS = new Map(Object.entries({
   'email-envoye': ['Un lien de confirmation est parti vers la nouvelle adresse : elle remplacera l’ancienne une fois confirmée.'],
   'email-change': ['Votre adresse e-mail est changée.'],
   'deconnecte-partout': ['Vous êtes déconnecté de tous vos appareils.'],
+  courriels: ['Vos préférences d’e-mails sont enregistrées.'],
   bienvenue: ['Votre compte est activé. Indiquez votre ville et l’établissement de vos enfants pour voir les annonces qui vous concernent.'],
   'compte-supprime': ['Votre compte est supprimé.'],
   rejoint: ['Établissement ajouté. Vous voyez maintenant les annonces de ses familles.'],
@@ -587,6 +588,35 @@ app.post('/annonces/:id/favori', connecte, async (req, res) => {
   res.redirect(303, `${sur(req.form.get('retour')) ?? '/'}#a-${req.params.id}`);
 });
 
+// Prévenir le destinataire d'un nouveau message, après la réponse (la page ne l'attend pas). Seulement si la conversation
+// est toujours non lue pour lui, au plus une fois par heure et par conversation, s'il le veut bien, et jamais entre membres
+// qui se sont bloqués. L'e-mail ne contient pas le message : seulement qui a écrit, et un lien.
+async function notifierMessage(conversation, auteur) {
+  try {
+    const c = await un(`UPDATE conversations c SET
+        notifie_acheteur_le = CASE WHEN c.vendeur_id = $2 THEN now() ELSE c.notifie_acheteur_le END,
+        notifie_vendeur_le = CASE WHEN c.acheteur_id = $2 THEN now() ELSE c.notifie_vendeur_le END
+      FROM utilisateurs d, utilisateurs auteur
+      WHERE c.id = $1 AND auteur.id = $2 AND d.id = CASE WHEN c.acheteur_id = $2 THEN c.vendeur_id ELSE c.acheteur_id END
+        AND CASE WHEN c.acheteur_id = $2 THEN c.non_lu_vendeur ELSE c.non_lu_acheteur END
+        AND coalesce(CASE WHEN c.acheteur_id = $2 THEN c.notifie_vendeur_le ELSE c.notifie_acheteur_le END, '-infinity') < now() - interval '1 hour'
+        AND d.courriel_messages AND d.email IS NOT NULL AND d.email_verifie_le IS NOT NULL AND d.suspendu_le IS NULL
+        AND NOT EXISTS (SELECT 1 FROM blocages b WHERE (b.bloqueur_id = d.id AND b.bloque_id = $2) OR (b.bloqueur_id = $2 AND b.bloque_id = d.id))
+      RETURNING d.email, d.cle_courriels, auteur.prenom AS auteur,
+        coalesce((SELECT titre FROM annonces WHERE id = c.annonce_id), c.titre_annonce) AS titre`, [conversation, auteur]);
+    if (!c) return;
+    await envoyerCourriel({
+      a: c.email, sujet: `${c.auteur} vous a écrit sur Seconde Classe`, titre: `${c.auteur} vous a écrit`,
+      lignes: [`${c.auteur} vous a envoyé un message à propos de « ${c.titre ?? 'une annonce'} ».`],
+      bouton: { texte: 'Lire le message', lien: `${SITE_URL}/messages/${conversation}` },
+      fin: ['Répondez depuis le site : ne donnez ni votre adresse ni votre numéro, et ne payez jamais à l’avance.'],
+      desabonnement: `${SITE_URL}/courriels/${c.cle_courriels}?type=messages`,
+    });
+  } catch (e) {
+    console.error('Notification de message :', e);
+  }
+}
+
 const envoyer = (conversation, auteur, contenu) => db.query(`WITH m AS (
     INSERT INTO messages (conversation_id, auteur_id, texte) VALUES ($1, $2, $3)
   )
@@ -609,6 +639,7 @@ app.post('/annonces/:id/contacter', connecte, async (req, res) => {
   await tracer(req, 'message', `conversation:${id}`);
   noter('message', req.moi.id);
   res.redirect(303, `/messages/${id}#fin`);
+  await notifierMessage(id, req.moi.id);
 });
 
 // Signaler une annonce : ouvert aux visiteurs (LCEN, DSA art. 16). Un visiteur explique le problème, donne son nom
@@ -653,6 +684,15 @@ app.post('/annonces/:id/signaler', async (req, res) => {
   if (rows.length) await tracer(req, 'signalement', `signalement:${rows[0].id}`);
   noter('signalement', qui);
   res.redirect(303, `/annonces/${a.id}?info=signalement`);
+  // accusé de réception pour un visiteur (DSA, art. 16) ; un membre le voit sur la page
+  if (!req.moi && rows.length && !limite('courrielCompte', v.email)) {
+    noter('courrielCompte', v.email);
+    await envoyerCourriel({
+      a: v.email, sujet: 'Votre signalement est bien reçu', titre: `Bonjour ${v.nom},`,
+      lignes: [`Nous avons bien reçu votre signalement de l’annonce « ${a.titre} ». Nous l’examinons, et vous écrirons quand une décision sera prise.`],
+      fin: ['Merci de nous aider à garder Seconde Classe sûr pour les familles.'],
+    });
+  }
 });
 
 app.post('/annonces/:id/statut', connecte, async (req, res) => {
@@ -775,6 +815,39 @@ app.post('/alertes/:id/supprimer', connecte, async (req, res) => {
   await db.query('DELETE FROM alertes WHERE id = $1 AND utilisateur_id = $2', [req.params.id, req.moi.id]);
   res.redirect(303, '/alertes');
 });
+
+// Le récapitulatif quotidien des alertes (minuteur systemd à 18 h, ou npm run recapitulatif) : un e-mail par membre avec
+// les annonces jamais envoyées, pas encore vues et toujours en ligne, puis marquées envoyées. Rien s'il n'y a rien de nouveau.
+export async function envoyerRecapitulatifs() {
+  const lignes = await q(`SELECT u.id AS uid, u.email, u.prenom, u.cle_courriels, al.texte AS alerte, a.id, a.titre, a.mode, a.prix, a.ville
+    FROM alertes_resultats ar JOIN alertes al ON al.id = ar.alerte_id JOIN utilisateurs u ON u.id = al.utilisateur_id
+      JOIN annonces a ON a.id = ar.annonce_id
+    WHERE NOT ar.envoye AND NOT ar.vu AND al.active AND u.courriel_alertes AND u.email IS NOT NULL AND u.email_verifie_le IS NOT NULL
+      AND u.suspendu_le IS NULL AND a.statut <> 'terminee' AND a.masquee_le IS NULL
+    ORDER BY u.id, a.cree_le DESC`);
+  const parMembre = Map.groupBy(lignes, (l) => l.uid);
+  let envois = 0;
+  for (const [uid, siennes] of parMembre) {
+    const annonces = [...new Map(siennes.map((l) => [l.id, l])).values()]; // une annonce trouvée par deux alertes n'apparaît qu'une fois
+    const n = annonces.length, u = siennes[0];
+    const ok = await envoyerCourriel({
+      a: u.email, sujet: n > 1 ? `${n} nouvelles annonces pour vos alertes` : '1 nouvelle annonce pour vos alertes',
+      titre: `Bonjour ${u.prenom},`,
+      lignes: [n > 1 ? `${n} nouvelles annonces correspondent à vos alertes :` : 'Une nouvelle annonce correspond à vos alertes :'],
+      liste: annonces.slice(0, 10).map((a) => ({
+        texte: a.titre, detail: `${prixTexte(a.mode, a.prix)} · ${a.ville} · alerte « ${a.alerte} »`, lien: `${SITE_URL}/annonces/${a.id}`,
+      })),
+      ...(n > 10 && { fin: [`Et ${n - 10} autre${n - 10 > 1 ? 's' : ''} sur le site.`] }),
+      bouton: { texte: 'Voir mes alertes', lien: `${SITE_URL}/alertes` },
+      desabonnement: `${SITE_URL}/courriels/${u.cle_courriels}?type=alertes`,
+    });
+    if (!ok) continue; // on réessaiera au prochain récapitulatif
+    await db.query(`UPDATE alertes_resultats SET envoye = true WHERE NOT envoye AND annonce_id = ANY($2)
+      AND alerte_id IN (SELECT id FROM alertes WHERE utilisateur_id = $1)`, [uid, annonces.map((a) => a.id)]);
+    envois++;
+  }
+  return envois;
+}
 
 // Une annonce publiée ou modifiée : les alertes actives des autres membres auxquelles elle correspond la reçoivent.
 // Mêmes critères que la recherche (filtres), vus par le propriétaire de l'alerte : sa ville pour la distance, ses établissements.
@@ -949,6 +1022,7 @@ app.post('/messages/:id', connecte, async (req, res) => {
   await tracer(req, 'message', `conversation:${conv.id}`);
   noter('message', req.moi.id);
   res.redirect(303, `/messages/${conv.id}#fin`);
+  await notifierMessage(conv.id, req.moi.id);
 });
 
 app.post('/messages/:id/bloquer', connecte, async (req, res) => {
@@ -1391,6 +1465,30 @@ app.post('/compte/confirmer-email', async (req, res) => {
   res.redirect(303, '/compte?info=email-change');
 });
 
+// Préférences : les e-mails de nouveaux messages et le récapitulatif des alertes (ceux du compte et de la modération partent toujours).
+app.post('/compte/courriels', connecte, async (req, res) => {
+  await db.query('UPDATE utilisateurs SET courriel_messages = $2, courriel_alertes = $3 WHERE id = $1',
+    [req.moi.id, req.form.get('messages') === 'oui', req.form.get('alertes') === 'oui']);
+  res.redirect(303, '/compte?info=courriels#courriels');
+});
+
+// Se désabonner depuis un e-mail, sans se connecter : la clé du lien suffit. La page demande une confirmation (bouton) ;
+// le désabonnement « en un clic » des messageries (RFC 8058) arrive directement en POST.
+const TYPES_COURRIELS = { messages: 'courriel_messages', alertes: 'courriel_alertes' };
+const CLE_COURRIELS = /^[0-9a-f]{32}$/;
+app.get('/courriels/:cle', async (req, res) => {
+  const type = parmi(req.query.type, Object.keys(TYPES_COURRIELS));
+  if (!CLE_COURRIELS.test(req.params.cle) || !type) return pasTrouve(req, res);
+  pageLien(req, res, 'Ne plus recevoir ces e-mails', { mode: 'desabonnement', cle: req.params.cle, type, fait: false });
+});
+app.post('/courriels/:cle', async (req, res) => {
+  const type = parmi(req.query.type, Object.keys(TYPES_COURRIELS));
+  if (!CLE_COURRIELS.test(req.params.cle) || !type) return pasTrouve(req, res);
+  const fait = await un(`UPDATE utilisateurs SET ${TYPES_COURRIELS[type]} = false WHERE cle_courriels = $1 RETURNING id`, [req.params.cle]);
+  if (!fait) return pasTrouve(req, res);
+  pageLien(req, res, 'Ne plus recevoir ces e-mails', { mode: 'desabonnement', cle: req.params.cle, type, fait: true });
+});
+
 app.post('/compte/deconnexion-partout', connecte, async (req, res) => {
   await db.query('DELETE FROM sessions WHERE utilisateur_id = $1', [req.moi.id]);
   res.clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/compte?info=deconnecte-partout');
@@ -1447,7 +1545,8 @@ app.get('/compte/export', connecte, async (req, res) => {
   const id = req.moi.id;
   const donnees = {
     exporte_le: new Date(),
-    compte: await un('SELECT prenom, email, ville, cree_le, majeur_declare_le FROM utilisateurs WHERE id = $1', [id]),
+    compte: await un(`SELECT prenom, email, email_verifie_le, ville, cree_le, majeur_declare_le, courriel_messages, courriel_alertes
+      FROM utilisateurs WHERE id = $1`, [id]),
     etablissements: await q(`SELECT e.uai, e.nom, e.commune FROM membres_etablissements m JOIN etablissements e USING (uai)
       WHERE m.utilisateur_id = $1`, [id]),
     annonces: (await q(`SELECT id, titre, mode, prix, categorie, niveau, etat, description, ville, remise, statut, uai, cree_le, masquee_le,
@@ -1545,11 +1644,47 @@ app.post('/moderation/decisions', moderation, async (req, res) => {
     const { rows: [d] } = await c.query(`INSERT INTO decisions (moderateur_id, action, cible_id, annonce_id, titre, motif, explication)
       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [req.moi.id, action, cible, annonce?.id ?? null, annonce?.titre ?? null, motif, explication]);
     // la décision clôt tous les signalements en attente du groupe
-    await c.query(`UPDATE signalements SET traite_le = now(), decision_id = $1 WHERE traite_le IS NULL AND `
-      + (annonce ? `type = 'annonce' AND annonce_id = $2` : `cible_id = $2 AND (type = 'membre' OR annonce_id IS NULL)`), [d.id, n]);
+    const { rows: clos } = await c.query(`UPDATE signalements s SET traite_le = now(), decision_id = $1 WHERE traite_le IS NULL AND `
+      + (annonce ? `type = 'annonce' AND annonce_id = $2` : `cible_id = $2 AND (type = 'membre' OR annonce_id IS NULL)`)
+      + ` RETURNING s.cree_le, s.contact, (SELECT email FROM utilisateurs WHERE id = s.auteur_id) AS email`, [d.id, n]);
+    return clos;
+  }).then(async (clos) => {
+    res.redirect(303, '/moderation?info=decision');
+    const quoi = annonce ? `l’annonce « ${annonce.titre} »` : 'un membre';
+    if (action !== 'classer') await prevenirDecision(cible, action, motif, explication, annonce?.titre);
+    for (const s of clos) {
+      const email = s.email ?? s.contact?.match(/<([^>]+)>$/)?.[1];
+      if (!email) continue;
+      await envoyerCourriel({
+        a: email, sujet: 'Votre signalement a été examiné', titre: 'Votre signalement a été examiné',
+        lignes: [`Vous nous avez signalé ${quoi} le ${s.cree_le.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })}.`,
+          action === 'classer' ? 'Après examen, nous n’avons pas pris de mesure : le contenu ne nous a pas semblé contraire à la loi ni aux conditions d’utilisation.'
+            : action === 'masquer' ? 'Après examen, l’annonce a été retirée du site.' : 'Après examen, le compte de ce membre a été suspendu.'],
+        fin: ['Merci de nous aider à garder Seconde Classe sûr pour les familles.'],
+      });
+    }
   });
-  res.redirect(303, '/moderation?info=decision');
 });
+
+// La personne concernée par une décision la reçoit par e-mail (DSA, art. 17) : utile surtout si son compte est suspendu,
+// puisqu'elle ne peut plus se connecter pour la lire.
+async function prevenirDecision(cible, action, motif, explication, titre) {
+  const u = await un('SELECT prenom, email FROM utilisateurs WHERE id = $1 AND email IS NOT NULL', [cible]);
+  if (!u) return;
+  const textes = {
+    masquer: ['Une de vos annonces a été retirée', `Votre annonce « ${titre} » a été retirée de Seconde Classe : les autres membres ne la voient plus.`],
+    suspendre: ['Votre compte est suspendu', 'Votre compte Seconde Classe est suspendu : vous ne pouvez plus vous connecter, et vos annonces ne sont plus visibles.'],
+    retablir_annonce: ['Votre annonce est de nouveau en ligne', `Après un nouvel examen, votre annonce « ${titre} » est de nouveau visible.`],
+    retablir_compte: ['Votre compte est rétabli', 'Après un nouvel examen, votre compte Seconde Classe est rétabli : vous pouvez de nouveau vous connecter.'],
+  };
+  const [sujet, phrase] = textes[action];
+  const sanction = action === 'masquer' || action === 'suspendre';
+  await envoyerCourriel({
+    a: u.email, sujet, titre: `Bonjour ${u.prenom},`,
+    lignes: [phrase, ...(sanction ? [`Motif : ${libelleMotif(motif)}.`] : []), explication],
+    ...(sanction && { fin: [CONTACT ? `Vous pouvez contester cette décision en écrivant à ${CONTACT}.` : 'Vous pouvez contester cette décision en écrivant à l’équipe du site.'] }),
+  });
+}
 
 // Annuler une décision encore en vigueur : l'annonce redevient visible, ou le compte est rétabli.
 app.post('/moderation/decisions/:id/annuler', moderation, async (req, res) => {
@@ -1564,6 +1699,7 @@ app.post('/moderation/decisions/:id/annuler', moderation, async (req, res) => {
       VALUES ($1, $2, $3, $4, $5, 'conditions', $6)`, [req.moi.id, d.action === 'masquer' ? 'retablir_annonce' : 'retablir_compte', d.cible_id, d.annonce_id, d.titre, explication]);
   });
   res.redirect(303, '/moderation?vue=journal&info=decision');
+  await prevenirDecision(d.cible_id, d.action === 'masquer' ? 'retablir_annonce' : 'retablir_compte', 'conditions', explication, d.titre);
 });
 
 app.use(pasTrouve);

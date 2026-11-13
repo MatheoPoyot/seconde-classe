@@ -211,6 +211,15 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
             </div>
           </Section>
 
+          <Section id="courriels" titre="E-mails" Icone={Mail}
+            intro="Les e-mails liés à votre compte (activation, mot de passe, modération) partent toujours. Ceux-ci, vous les choisissez :">
+            <form method="post" action="/compte/courriels" className="flex flex-col gap-3">
+              <Coche name="messages" value="oui" defaultChecked={courriels.messages}>Quand on m’écrit (au plus un e-mail par heure et par conversation)</Coche>
+              <Coche name="alertes" value="oui" defaultChecked={courriels.alertes}>Le récapitulatif quotidien de mes alertes, à 18 h</Coche>
+              <Button type="submit" variant="outline" className="self-start">Enregistrer</Button>
+            </form>
+          </Section>
+
           <Section id="donnees" titre="Mes données" Icone={Download}
             intro="Tout ce que le site garde sur vous : compte, annonces, messages, avis, et le journal des adresses de connexion de vos publications.">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
