@@ -6,8 +6,10 @@ Design : les couleurs et les polices du design system « Seconde Classe » (l'es
 - **Chercher** : recherche sans accents ni majuscules, catégories, filtres (don ou vente, niveau, état, prix maximum), distance autour de sa ville, tri, pages, favoris, alertes.
 - **Page d'une annonce** : photo, prix ou « À donner », vendeur et ses avis, conseils de remise, contact, signalement, annonces de la même catégorie. Le lieu de remise n'est montré qu'aux membres connectés.
 - **Donner** : dépôt avec vérification de chaque champ, une photo (réencodée par le serveur : réduite, sans métadonnées ni position GPS), modification, réserver, marquer comme donné ou vendu, supprimer.
-- **Messages** : une conversation par annonce et par acheteur, messages non lus, avis après un échange.
-- **Compte** : inscription réservée aux adultes, connexion, ville, alertes avec leurs nouvelles annonces, avis reçus, suppression du compte (mot de passe redemandé).
+- **Messages** : une conversation par annonce et par acheteur, messages non lus, avis après un échange. Bloquer ou signaler l'autre personne ; un avertissement s'affiche sous un message qui contient un numéro, un e-mail, un moyen de paiement ou un lien.
+- **Compte** : inscription réservée aux adultes, connexion, ville, alertes avec leurs nouvelles annonces, avis reçus, export de ses données (RGPD), suppression du compte (mot de passe redemandé). Supprimer un compte l'anonymise : les messages restent chez l'autre personne, signés « Membre supprimé ».
+- **Modération** (`/moderation`, réservé aux modérateurs nommés par `npm run moderateur -- <e-mail>`) : signalements des membres et des visiteurs, groupés par annonce ou par membre ; masquer une annonce, suspendre un compte ou classer sans suite. Chaque décision est motivée et la personne concernée en voit le motif (DSA). Journal des décisions, annulation possible.
+- **Obligations légales** : signalement ouvert aux visiteurs (nom, e-mail, bonne foi), journal d'identification (adresse IP et port de chaque publication, un an), purge quotidienne de ce qui a plus d'un an, pages Mentions légales, Conditions d'utilisation et Confidentialité (brouillons à compléter).
 - **Établissements** : chacun choisit jusqu'à trois écoles, collèges ou lycées dans l'annuaire officiel de l'Éducation nationale. Une annonce peut s'adresser aux familles d'une école ; le filtre « Mes établissements » les retrouve. Chaque établissement a sa page, visible des membres connectés, avec un lien à partager (WhatsApp, partage du téléphone) et une affiche à imprimer avec QR code. Les visiteurs y voient une invitation à s'inscrire.
 
 Node.js 24.7 ou plus et PostgreSQL. Serveur : `express`, `pg`, `sharp` (photos), `qrcode-generator` (affiches). Front : React, shadcn/ui (Radix), Tailwind CSS et les icônes Lucide, construits par Vite.
@@ -64,9 +66,8 @@ Tout est dans [deploy/README.md](deploy/README.md) : Nginx avec HTTPS et limites
 ## Pas encore fait
 
 - **E-mails** : pas de vérification d'adresse, de mot de passe oublié, ni de notification par e-mail. Il faudra un service d'envoi (Brevo, Mailjet…).
-- **Modération** : les signalements sont enregistrés dans la table `signalements`, sans page pour les traiter ; pas encore de blocage ni de signalement dans la messagerie.
-- **Pages légales** : mentions légales, conditions d'utilisation et politique de confidentialité à écrire, obligatoires en France.
-- **Suppression de compte** : elle efface encore les conversations des deux côtés ; il faudra anonymiser à la place (obligations d'un hébergeur de contenus).
+- **Pages légales** : les passages surlignés (éditeur, hébergeur, durée de conservation des décisions de modération) sont à compléter, et les textes à faire relire. L'adresse de contact vient de `CONTACT_EMAIL`.
+- **Modération** : pas de double authentification pour les modérateurs, pas d'e-mail pour prévenir l'auteur d'un signalement ou la personne sanctionnée (il faudra le lot E-mails).
 - Une seule photo par annonce ; les messages ne s'actualisent pas sans recharger la page.
 - Les établissements viennent de l'annuaire ouvert data.education.gouv.fr. S'il ne répond pas, on ne peut pas en ajouter de nouveau ; ceux déjà choisis restent. La distance se calcule depuis la ville du membre, pas encore depuis son école.
 - La ville est vérifiée par le service public geo.api.gouv.fr. S'il ne répond pas, l'annonce est quand même publiée, mais sans distance.
