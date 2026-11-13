@@ -307,7 +307,7 @@ if (!url) {
     assert.match(r.page, /wa\.me/);
     assert.match((await sam('/etablissements/0440022K')).page, /Ajouter à mes établissements/);
     r = await anonyme('/etablissements/0440022K/affiche');
-    assert.match(r.page, /<svg class="qr"/);
+    assert.match(r.page, /<svg class="qr /);
     assert.equal((await anonyme('/static/partage.png')).statut, 200);
     assert.match(r.page, /Les familles du Lycée Jules Verne \(Nantes\)/);
     const { article } = await import('../vues.js');

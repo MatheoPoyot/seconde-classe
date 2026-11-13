@@ -7,10 +7,12 @@ import { Chercher } from './vues/Chercher';
 import { Compte, Connexion } from './vues/Compte';
 import { Donner, MesAnnonces } from './vues/Donner';
 import { Erreur } from './vues/Erreur';
+import { Affiche, Etablissement } from './vues/Etablissement';
 import { Messages } from './vues/Messages';
 
 // Chaque vue reçoit ses props (choisies par server.js) et `moi`.
 const VUES: Record<string, ComponentType<any>> = {
+  affiche: Affiche,
   annonce: Annonce,
   chercher: Chercher,
   compte: Compte,
@@ -19,6 +21,7 @@ const VUES: Record<string, ComponentType<any>> = {
   mesAnnonces: MesAnnonces,
   messages: Messages,
   erreur: Erreur,
+  etablissement: Etablissement,
 };
 
 export type Donnees = { vue: string; props: Record<string, unknown>; moi: Moi | null; courant: Courant; maintenant: number; nonce: string };

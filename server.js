@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import express from 'express';
 import pg from 'pg';
+import qrcode from 'qrcode-generator';
 import sharp from 'sharp';
 import * as v from './vues.js';
 import { article, CATEGORIES, decrire, ETATS, MOTIFS, NIVEAUX, PAR_PAGE, prixTexte, urlPhoto, versRecherche } from './commun.js';
@@ -724,7 +725,11 @@ app.get('/etablissements/:uai', async (req, res) => {
       ORDER BY a.cree_le DESC LIMIT 8`, r.args);
   }
   rendre(req, res, {
-    titre: e.nom, contenu: v.etablissement({ e, moi, annonces, adresse: origine(req), info: info(req) }),
+    titre: e.nom, vue: 'etablissement',
+    props: {
+      e: { uai: e.uai, nom: e.nom, type: e.type, commune: e.commune, familles: e.familles, en_cours: e.en_cours, membre: e.membre },
+      annonces: annonces.map((a) => pourCarte(a, moi)), adresse: origine(req), info: info(req),
+    },
     partage: {
       titre: `Les familles ${article(e.nom)}${e.nom} sur Seconde Classe`,
       description: `${e.familles} famille${e.familles > 1 ? 's' : ''} ${article(e.nom)}${e.nom} (${e.commune}) donnent et revendent leurs fournitures scolaires. Rejoignez-les.`,
@@ -732,10 +737,21 @@ app.get('/etablissements/:uai', async (req, res) => {
   });
 });
 
+// Les cases noires d'un QR code, en chemin SVG : calculées ici, la bibliothèque ne part pas dans le navigateur.
+function qr(texte) {
+  const code = qrcode(0, 'M');
+  code.addData(texte);
+  code.make();
+  const n = code.getModuleCount();
+  let d = '';
+  for (let l = 0; l < n; l++) for (let c = 0; c < n; c++) if (code.isDark(l, c)) d += `M${c} ${l}h1v1h-1z`;
+  return { n, d };
+}
+
 app.get('/etablissements/:uai/affiche', async (req, res) => {
   const e = await un('SELECT uai, nom, commune FROM etablissements WHERE uai = $1', [req.params.uai]);
   if (!e) return pasTrouve(req, res);
-  rendre(req, res, { titre: `Affiche : ${e.nom}`, contenu: v.affiche({ e, adresse: origine(req) }) });
+  rendre(req, res, { titre: `Affiche : ${e.nom}`, vue: 'affiche', props: { e, adresse: origine(req), qr: qr(`${origine(req)}/etablissements/${e.uai}`) } });
 });
 
 app.post('/etablissements/:uai/rejoindre', connecte, async (req, res) => {
