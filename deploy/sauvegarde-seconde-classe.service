@@ -1,0 +1,12 @@
+# /etc/systemd/system/sauvegarde-seconde-classe.service (lancé par le .timer du même nom)
+[Unit]
+Description=Sauvegarde de la base Seconde Classe
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+EnvironmentFile=-/etc/seconde-classe/restic.env
+ExecStart=/bin/sh /srv/seconde-classe/deploy/sauvegarde.sh
+NoNewPrivileges=yes
+PrivateTmp=yes

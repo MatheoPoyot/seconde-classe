@@ -1,0 +1,11 @@
+# /etc/systemd/system/sauvegarde-seconde-classe.timer
+[Unit]
+Description=Sauvegarde nocturne de Seconde Classe
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
