@@ -13,6 +13,13 @@ export const NIVEAUX = ['Primaire', 'Collège', '6e', '5e', '4e', '3e', 'Lycée'
 export const ETATS = ['Neuf', 'Très bon état', 'Bon état', 'État correct'];
 export const MOTIFS = [['interdit', 'Objet interdit ou dangereux'], ['arnaque', 'Arnaque'], ['contenu', 'Contenu inapproprié'], ['autre', 'Autre']];
 export const MOTIFS_MEMBRE = [['arnaque', 'Tentative d’arnaque'], ['harcelement', 'Harcèlement, insultes ou menaces'], ['contenu', 'Contenu inapproprié'], ['autre', 'Autre']];
+// Le motif d'une décision de modération, montré à la personne concernée.
+export const MOTIFS_DECISION = [
+  ['interdit', 'Objet interdit ou dangereux'], ['arnaque', 'Arnaque ou tentative d’arnaque'], ['contenu', 'Contenu inapproprié'],
+  ['harcelement', 'Harcèlement, insultes ou menaces'], ['conditions', 'Autre manquement aux conditions d’utilisation'],
+];
+const LIBELLES = new Map([...MOTIFS, ...MOTIFS_MEMBRE, ...MOTIFS_DECISION]);
+export const libelleMotif = (id) => LIBELLES.get(id) ?? id;
 export const PAR_PAGE = 48;
 
 // Ce qu'un message contient de risqué : la messagerie affiche alors un avertissement.

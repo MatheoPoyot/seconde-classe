@@ -67,6 +67,7 @@ if (!url) {
   const form = (o) => new URLSearchParams(o);
   const inscrire = (qui, prenom, email, mdp) => qui('/compte/inscription', form({ prenom, email, mdp, majeur: 'oui' }));
   const compter = async (table) => (await db.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
+  const compterOu = async (table, ou, args) => (await db.query(`SELECT count(*)::int AS n FROM ${table} WHERE ${ou}`, args)).rows[0].n;
   const octets = async (chemin) => Buffer.from(await (await fetch(adresse + chemin)).arrayBuffer());
 
   test('migrations : rejouées sans effet', async () => {
@@ -387,5 +388,53 @@ if (!url) {
     assert.deepEqual([visiteurSig.auteur_id, visiteurSig.contact], [null, 'Paul Martin <paul@exemple.fr>']);
     assert.match(visiteurSig.extrait, /^Flûte à bec/);
     assert.equal((await eva(`/annonces/${flute}/signaler`, form({ motif: 'arnaque' }))).lieu, `/annonces/${flute}`, 'pas sa propre annonce');
+
+    // la modération : réservée aux modérateurs, nommés en ligne de commande
+    const mod = visiteur();
+    await inscrire(mod, 'Modo', 'modo@exemple.fr', 'motdepasse0');
+    assert.equal((await mod('/moderation')).statut, 404);
+    const { execFileSync } = await import('node:child_process');
+    execFileSync(process.execPath, ['moderateur.js', 'MODO@exemple.fr'], { env: { ...process.env, DATABASE_URL: url } });
+    r = await mod('/moderation');
+    assert.equal(r.statut, 200);
+    assert.match(r.page, /Flûte à bec/);
+    assert.match(r.page, /Paul Martin &lt;paul@exemple.fr&gt;/);
+    assert.match(r.page, /Insistant\./);
+    assert.equal((await eva('/moderation')).statut, 404);
+    assert.equal((await eva('/moderation/decisions', form({ cle: `annonce:${flute}`, action: 'masquer' }))).statut, 404);
+
+    // masquer une annonce : explication obligatoire, l'annonce disparaît, son autrice voit le motif
+    r = await mod('/moderation/decisions', form({ cle: `annonce:${flute}`, action: 'masquer', motif: 'arnaque' }));
+    assert.equal(r.lieu, '/moderation?info=explication');
+    r = await mod('/moderation/decisions', form({ cle: `annonce:${flute}`, action: 'masquer', motif: 'arnaque', explication: 'Demander un paiement à l’avance est interdit (article 4 des conditions).' }));
+    assert.equal(r.lieu, '/moderation?info=decision');
+    assert.equal((await anonyme(`/annonces/${flute}`)).statut, 404);
+    assert.doesNotMatch((await anonyme('/?q=flute')).page, /Flûte à bec/);
+    r = await eva('/donner/mes');
+    assert.match(r.page, /Retirée par la modération/);
+    assert.match(r.page, /Demander un paiement à l’avance est interdit/);
+    assert.equal((await eva(`/annonces/${flute}`)).statut, 200, 'son autrice la voit encore');
+    assert.equal(await compterOu('signalements', 'traite_le IS NULL AND annonce_id = $1', [flute]), 0);
+
+    // suspendre un membre : déconnecté, ne peut plus se connecter, voit le motif après le bon mot de passe
+    assert.equal((await mod('/moderation/decisions', form({ cle: `membre:${(await db.query(`SELECT id FROM utilisateurs WHERE email = 'modo@exemple.fr'`)).rows[0].id}`, action: 'suspendre', explication: 'Pour voir.' }))).lieu, '/moderation?info=soi-meme');
+    const idMax = (await db.query(`SELECT id FROM utilisateurs WHERE email = 'max@exemple.fr'`)).rows[0].id;
+    await mod('/moderation/decisions', form({ cle: `membre:${idMax}`, action: 'suspendre', motif: 'harcelement', explication: 'Messages insistants malgré un refus.' }));
+    assert.match((await max('/messages')).lieu, /^\/compte\?suite=/);
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'max@exemple.fr', mdp: 'faux' }))).statut, 401);
+    r = await visiteur()('/compte/connexion', form({ email: 'max@exemple.fr', mdp: 'motdepasse9' }));
+    assert.equal(r.statut, 403);
+    assert.match(r.page, /Votre compte est suspendu depuis le .*Messages insistants malgré un refus\./);
+    assert.match((await eva(`/messages/${conv}`)).page, /Vous ne pouvez plus écrire dans cette conversation/);
+
+    // le journal garde chaque décision ; une décision en vigueur peut être annulée
+    r = await mod('/moderation?vue=journal');
+    assert.match(r.page, /Annonce masquée/);
+    assert.match(r.page, /Compte suspendu/);
+    const masquage = (await db.query(`SELECT id FROM decisions WHERE action = 'masquer'`)).rows[0].id;
+    await mod(`/moderation/decisions/${masquage}/annuler`, form({}));
+    assert.equal((await anonyme(`/annonces/${flute}`)).statut, 200);
+    assert.deepEqual((await db.query('SELECT action FROM decisions ORDER BY id')).rows.map((d) => d.action), ['masquer', 'suspendre', 'retablir_annonce']);
+    assert.doesNotMatch((await mod('/moderation')).page, /Flûte à bec|Insistant\./, 'les deux dossiers sont traités');
   });
 }

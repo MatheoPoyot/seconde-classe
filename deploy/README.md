@@ -48,6 +48,18 @@ sudo cp /srv/seconde-classe/deploy/seconde-classe.service /etc/systemd/system/ &
 
 Vérification : `curl http://127.0.0.1:3000/sante` répond `ok`.
 
+Dans `seconde-classe.service`, remplacez `CONTACT_EMAIL` par l'adresse où l'on peut vous écrire : elle apparaît dans les pages légales et sous chaque décision de modération.
+
+### Nommer un modérateur
+
+Le compte doit d'abord exister sur le site. Puis :
+
+```bash
+sudo -u seconde env DATABASE_URL="postgresql://seconde@/seconde_classe?host=/var/run/postgresql" node /srv/seconde-classe/moderateur.js prenom@exemple.fr
+```
+
+Ajoutez `--retirer` à la fin pour lui retirer ce rôle. L'espace de modération est sur `/moderation`.
+
 ## 5. Nginx et HTTPS
 
 Le certificat d'abord, avec la configuration Nginx d'origine :

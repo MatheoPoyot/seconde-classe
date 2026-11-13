@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, Eye, EyeOff, LogOut, Plus, School, Search, Star, Trash2, UserRound, X } from 'lucide-react';
+import { Bell, Download, Eye, EyeOff, LogOut, Plus, School, Search, ShieldCheck, Star, Trash2, UserRound, X } from 'lucide-react';
 import { pluriel } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -100,6 +100,11 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
     <Page>
       <TitrePage intro={`Bonjour ${moi.prenom} !`}>Mon compte</TitrePage>
       <Info info={info} />
+      {moi.moderateur && (
+        <a href="/moderation" className="flex min-h-14 items-center gap-3 rounded-2xl border border-primary/30 bg-primary/5 px-4 font-bold text-primary">
+          <ShieldCheck className="size-5" aria-hidden="true" />{`Espace de modération${moi.a_moderer ? ` : ${moi.a_moderer} signalement${moi.a_moderer > 1 ? 's' : ''} à traiter` : ''}`}
+        </a>
+      )}
       <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
         <nav aria-label="Rubriques du compte" className="hidden lg:block">
           <ul className="sticky top-20 flex flex-col gap-1">
