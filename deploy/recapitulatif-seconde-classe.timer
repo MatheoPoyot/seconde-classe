@@ -1,0 +1,10 @@
+# /etc/systemd/system/recapitulatif-seconde-classe.timer
+[Unit]
+Description=Seconde Classe : récapitulatif des alertes chaque jour à 18 h (heure de Paris)
+
+[Timer]
+OnCalendar=*-*-* 18:00:00 Europe/Paris
+Persistent=true
+
+[Install]
+WantedBy=timers.target
