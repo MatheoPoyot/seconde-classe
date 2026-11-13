@@ -141,6 +141,9 @@ if (!url) {
     await trouve('/?niveau=Coll%C3%A8ge', ['Manuel de maths', 'Calculatrice collège'], []);
     await trouve('/?prix_max=5', ['Manuel de maths'], ['Calculatrice collège']);
     await trouve('/?cat=livres', ['Manuel de maths'], ['Calculatrice collège']);
+    // une annonce dont la ville n'a pas pu être localisée n'a pas de distance
+    await db.query('UPDATE annonces SET lat = NULL, lon = NULL WHERE id = $1', [manuel]);
+    assert.doesNotMatch((await ines('/?cat=livres')).page, /moins d’1 km/);
     r = await anonyme(`/annonces/${calc}`);
     assert.match(r.page, /Avec &lt;b&gt;couvercle&lt;\/b&gt;\./);
     assert.match(r.page, /Pas encore d’avis/);

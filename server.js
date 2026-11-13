@@ -119,8 +119,9 @@ function annoncesSql(r, moi) {
   let km = 'NULL::numeric';
   if (moi?.lat != null) {
     const lat = r.$(moi.lat), lon = r.$(moi.lon);
-    km = `round((6371 * acos(least(1, cos(radians(${lat})) * cos(radians(a.lat)) * cos(radians(a.lon) - radians(${lon}))
-      + sin(radians(${lat})) * sin(radians(a.lat)))))::numeric)`;
+    // sans coordonnées, pas de distance (least() ignorerait le NULL et donnerait 0 km)
+    km = `CASE WHEN a.lat IS NOT NULL THEN round((6371 * acos(least(1, cos(radians(${lat})) * cos(radians(a.lat)) * cos(radians(a.lon) - radians(${lon}))
+      + sin(radians(${lat})) * sin(radians(a.lat)))))::numeric) END`;
   }
   const favori = moi ? `EXISTS (SELECT 1 FROM favoris f WHERE f.annonce_id = a.id AND f.utilisateur_id = ${r.$(moi.id)})` : 'false';
   return `SELECT a.id, a.vendeur_id, a.titre, a.mode, a.prix, a.categorie, a.niveau, a.etat, a.description, a.ville,
