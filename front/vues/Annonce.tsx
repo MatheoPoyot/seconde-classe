@@ -1,4 +1,4 @@
-import { Flag, Heart, MapPin, MessageCircle, Pencil, School, Send, ShieldCheck, Star } from 'lucide-react';
+import { Flag, MapPin, MessageCircle, Pencil, School, Send, ShieldCheck, Star } from 'lucide-react';
 import { article, CATEGORIES, MOTIFS, urlPhoto } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
@@ -8,6 +8,7 @@ import { distance, GrilleAnnonces } from '../composants/CarteAnnonce';
 import { Champ, Selecteur } from '../composants/Champ';
 import { IconeCategorie } from '../composants/IconeCategorie';
 import { Info } from '../composants/Info';
+import { BoutonFavori } from '../composants/BoutonFavori';
 import { Prix } from '../composants/Prix';
 import { Repli } from '../composants/Repli';
 import { useQuand } from '../horloge';
@@ -103,13 +104,7 @@ export function Annonce({ a, similaires, info, moi }: { a: Detail; similaires: C
             ) : !terminee && !a.cachee && (
               <>
                 {contact}
-                <form method="post" action={`/annonces/${a.id}/favori`}>
-                  <input type="hidden" name="retour" value={`/annonces/${a.id}`} />
-                  <Button type="submit" variant="outline" size="lg" className="w-full" aria-pressed={a.favori}>
-                    <Heart className={a.favori ? 'fill-destructive text-destructive' : undefined} aria-hidden="true" />
-                    {a.favori ? 'Retirer des favoris' : 'Ajouter aux favoris'}
-                  </Button>
-                </form>
+                <BoutonFavori id={a.id} titre={a.titre} favori={a.favori} connecte={Boolean(moi)} retour={`/annonces/${a.id}`} large />
               </>
             )}
           </div>

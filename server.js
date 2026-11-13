@@ -410,10 +410,15 @@ const erreur = (titre, texte) => ({ titre, vue: 'erreur', props: { titre, texte 
 const pasTrouve = (req, res) =>
   rendre(req, res, { ...erreur('Page introuvable', 'Cette page n’existe pas, ou l’annonce a été retirée.'), statut: 404 });
 
+// Une requête faite par le front (fetch) demande du JSON ; un formulaire sans JavaScript attend une redirection.
+const veutJson = (req) => Boolean(req.get('accept')?.includes('application/json'));
+
 function connecte(req, res, next) {
   if (req.moi) return next();
   const suite = req.method === 'GET' ? req.originalUrl : sur(req.form?.get('retour')) ?? '/';
-  res.redirect(303, '/compte?suite=' + encodeURIComponent(suite));
+  const connexion = '/compte?suite=' + encodeURIComponent(suite);
+  if (veutJson(req)) return res.status(401).json({ connexion });
+  res.redirect(303, connexion);
 }
 
 // ——— Chercher ———
@@ -476,8 +481,11 @@ app.get('/annonces/:id/photo', async (req, res) => {
 app.post('/annonces/:id/favori', connecte, async (req, res) => {
   const args = [req.moi.id, req.params.id];
   const retire = await db.query('DELETE FROM favoris WHERE utilisateur_id = $1 AND annonce_id = $2', args);
-  if (!retire.rowCount) {
-    await db.query('INSERT INTO favoris SELECT $1, id FROM annonces WHERE id = $2 AND vendeur_id <> $1 ON CONFLICT DO NOTHING', args);
+  const ajoute = !retire.rowCount
+    && (await db.query('INSERT INTO favoris SELECT $1, id FROM annonces WHERE id = $2 AND vendeur_id <> $1 ON CONFLICT DO NOTHING', args)).rowCount > 0;
+  if (veutJson(req)) {
+    const { n } = await un('SELECT count(*)::int AS n FROM favoris WHERE utilisateur_id = $1', [req.moi.id]);
+    return res.json({ favori: ajoute, nb_favoris: n });
   }
   res.redirect(303, `${sur(req.form.get('retour')) ?? '/'}#a-${req.params.id}`);
 });

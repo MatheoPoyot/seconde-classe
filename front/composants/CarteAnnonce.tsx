@@ -1,15 +1,16 @@
-import { Heart, MapPin } from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { urlPhoto } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { useQuand } from '../horloge';
 import type { Carte } from '../types';
+import { BoutonFavori } from './BoutonFavori';
 import { IconeCategorie } from './IconeCategorie';
 import { Prix } from './Prix';
 
 export const distance = (km: string | null) => (km == null ? null : Number(km) < 1 ? 'à moins d’1 km' : `à ${km} km`);
 
-// Une annonce dans une grille. Toute la carte mène à l'annonce ; le cœur est un formulaire à part.
+// Une annonce dans une grille. Toute la carte mène à l'annonce ; le cœur est un bouton à part.
 // `photo` : une adresse locale (blob:) pour l'aperçu pendant le dépôt.
 export function CarteAnnonce({ a, retour, connecte, photo }: { a: Carte; retour: string; connecte: boolean; photo?: string }) {
   const quand = useQuand();
@@ -37,19 +38,7 @@ export function CarteAnnonce({ a, retour, connecte, photo }: { a: Carte; retour:
           <span>{`${lieu} · ${quand(a.cree_le)}`}</span>
         </p>
       </div>
-      {!a.mien && (
-        <form method="post" action={`/annonces/${a.id}/favori`} className="absolute top-2 right-2 z-10">
-          <input type="hidden" name="retour" value={retour} />
-          <button
-            type="submit"
-            aria-pressed={a.favori}
-            aria-label={`${a.favori ? 'Retirer des favoris' : connecte ? 'Ajouter aux favoris' : 'Se connecter pour ajouter aux favoris'} : ${a.titre}`}
-            className="grid size-11 place-items-center rounded-full bg-card/95 text-foreground shadow-sm transition-colors hover:text-destructive focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-          >
-            <Heart className={a.favori ? 'size-5 fill-destructive text-destructive' : 'size-5'} aria-hidden="true" />
-          </button>
-        </form>
-      )}
+      {!a.mien && <BoutonFavori id={a.id} titre={a.titre} favori={a.favori} connecte={connecte} retour={retour} />}
     </article>
   );
 }

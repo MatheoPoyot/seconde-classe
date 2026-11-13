@@ -177,6 +177,14 @@ if (!url) {
     assert.match(r.lieu, /^\/compte\?suite=/);
     r = await noe(`/annonces/${calc}/favori`, form({ retour: '//ailleurs.fr' }));
     assert.equal(r.lieu, `/#a-${calc}`, 'pas de redirection vers un autre site');
+    // depuis le front (fetch), la réponse est du JSON : la page ne se recharge pas
+    const json = { accept: 'application/json' };
+    r = await noe(`/annonces/${manuel}/favori`, form({}), json);
+    assert.deepEqual(JSON.parse(r.page), { favori: true, nb_favoris: 1 });
+    assert.deepEqual(JSON.parse((await noe(`/annonces/${manuel}/favori`, form({}), json)).page), { favori: false, nb_favoris: 0 });
+    r = await anonyme(`/annonces/${manuel}/favori`, form({ retour: '/?q=manuel' }), json);
+    assert.equal(r.statut, 401);
+    assert.deepEqual(JSON.parse(r.page), { connexion: '/compte?suite=%2F%3Fq%3Dmanuel' });
 
     // messages
     r = await noe(`/annonces/${calc}/contacter`, form({ texte: 'Bonjour, toujours disponible ?' }));

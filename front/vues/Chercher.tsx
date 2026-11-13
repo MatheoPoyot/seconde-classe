@@ -11,11 +11,13 @@ import { GrilleAnnonces } from '../composants/CarteAnnonce';
 import { Champ, Coche, Selecteur } from '../composants/Champ';
 import { IconeCategorie } from '../composants/IconeCategorie';
 import { Info } from '../composants/Info';
+import { useCompteurs } from '../compteurs';
 import type { Carte, Info as InfoT, Moi, Recherche } from '../types';
 
 type Props = { p: Recherche; annonces: Carte[]; total: number; info?: InfoT; nomEtab: string | null; moi: Moi | null };
 
 export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
+  const compteurs = useCompteurs();
   const lien = (changements: Partial<Recherche>) => {
     const qs = versRecherche({ ...p, page: 1, ...changements });
     return qs ? `/?${qs}` : '/';
@@ -112,7 +114,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi }: Props) {
         )}
         <a href={lien({ favoris: !p.favoris })} aria-current={p.favoris ? 'true' : undefined}
           className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'aria-[current=true]:border-primary aria-[current=true]:bg-primary/10')}>
-          <Heart aria-hidden="true" />{moi ? `Mes favoris (${moi.nb_favoris})` : 'Mes favoris'}
+          <Heart aria-hidden="true" />{moi ? `Mes favoris (${compteurs.favoris})` : 'Mes favoris'}
         </a>
         <form method="post" action="/alertes">
           <input type="hidden" name="recherche" value={versRecherche({ ...p, page: 1, tri: 'recent', favoris: false })} />

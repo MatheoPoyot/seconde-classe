@@ -1,5 +1,6 @@
-import type { ComponentType } from 'react';
+import { useState, type ComponentType } from 'react';
 import { Cadre, type Courant } from './composants/Cadre';
+import { ContexteCompteurs } from './compteurs';
 import { Horloge } from './horloge';
 import type { Moi } from './types';
 import { Annonce } from './vues/Annonce';
@@ -34,11 +35,15 @@ export type Donnees = { vue: string; props: Record<string, unknown>; moi: Moi | 
 
 export function App({ vue, props, moi, courant, maintenant }: Donnees) {
   const Vue = VUES[vue];
+  const [compteurs, setCompteurs] = useState({ favoris: moi?.nb_favoris ?? 0, nouveautes: 0 });
+  const changer = (c: Partial<typeof compteurs>) => setCompteurs((x) => ({ ...x, ...c }));
   return (
     <Horloge.Provider value={maintenant}>
-      <Cadre moi={moi} courant={courant}>
-        <Vue {...props} moi={moi} />
-      </Cadre>
+      <ContexteCompteurs.Provider value={{ ...compteurs, changer }}>
+        <Cadre moi={moi} courant={courant}>
+          <Vue {...props} moi={moi} />
+        </Cadre>
+      </ContexteCompteurs.Provider>
     </Horloge.Provider>
   );
 }
