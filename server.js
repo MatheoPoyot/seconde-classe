@@ -1,17 +1,23 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { argon2, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { parse } from 'node:querystring';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import express from 'express';
 import pg from 'pg';
+import sharp from 'sharp';
 import * as v from './vues.js';
 import { CATEGORIES, ETATS, MOTIFS, NIVEAUX, PAR_PAGE } from './vues.js';
 
 if (!process.env.DATABASE_URL) throw new Error('Définissez DATABASE_URL, par exemple postgres://seconde:motdepasse@localhost/seconde_classe');
-export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-await db.query(await readFile(new URL('schema.sql', import.meta.url), 'utf8'));
+const PROD = process.env.NODE_ENV === 'production';
+// Les tables viennent de `npm run migrer` (migrations/), jamais du site lui-même.
+export const db = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+  connectionTimeoutMillis: 5000,
+  statement_timeout: 5000,
+  idle_in_transaction_session_timeout: 10000,
+});
 
 const q = async (sql, args) => (await db.query(sql, args)).rows;
 const un = async (sql, args) => (await q(sql, args))[0];
@@ -20,12 +26,12 @@ const requete = () => { const args = []; return { args, $: (x) => (args.push(x),
 
 const norm = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const parmi = (x, liste) => (liste.includes(x) ? x : null);
-const texte = (x, max = 100) => (typeof x === 'string' ? x.trim().slice(0, max) : '');
+// Retire les caractères de contrôle (l'octet nul ferait échouer PostgreSQL), garde tabulations et retours à la ligne.
+const texte = (x, max = 100) => (typeof x === 'string' ? x.replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, max) : '');
 const champ = (req, nom, max = 200) => texte(req.form.get(nom), max);
-// Une adresse interne au site, jamais « //ailleurs.fr ».
-const sur = (s) => (typeof s === 'string' && /^\/(?![/\\])/.test(s) ? s : null);
+// Une adresse interne au site, jamais « //ailleurs.fr » ni de caractère de contrôle.
+const sur = (s) => (typeof s === 'string' && /^\/(?![/\\])[^\0-\x1f\x7f]*$/.test(s) ? s : null);
 const sha = (s) => createHash('sha256').update(s).digest('hex');
-const scryptP = promisify(scrypt);
 
 const INFOS = new Map(Object.entries({
   alerte: ['Alerte enregistrée. Retrouvez-la dans votre compte.'],
@@ -37,8 +43,47 @@ const INFOS = new Map(Object.entries({
   profil: ['Votre profil est enregistré.'],
   bienvenue: ['Votre compte est créé. Indiquez votre ville pour voir les annonces autour de vous.'],
   'compte-supprime': ['Votre compte est supprimé.'],
+  trop: ['Vous avez fait trop d’envois en peu de temps. Réessayez dans quelques minutes.', 'erreur'],
 }));
 const info = (req) => INFOS.get(req.query.info);
+
+// ——— Limites de débit ———
+
+// Une adresse IPv6 compte pour tout son /64 : un abonné en a des milliards à sa disposition.
+export function reseau(ip = '') {
+  if (!ip.includes(':') || ip.startsWith('::ffff:')) return ip;
+  const [tete, queue] = ip.split('::');
+  const debut = tete ? tete.split(':') : [];
+  const fin = queue ? queue.split(':') : [];
+  const groupes = queue === undefined ? debut : [...debut, ...Array(8 - debut.length - fin.length).fill('0'), ...fin];
+  return groupes.slice(0, 4).map((g) => parseInt(g || '0', 16).toString(16)).join(':') + '::/64';
+}
+
+const MINUTE = 60e3;
+const LIMITES = {
+  connexionIp: [30, 15 * MINUTE], // échecs de connexion depuis un réseau
+  connexionCompte: [10, 15 * MINUTE], // échecs de connexion sur un compte
+  inscription: [20, 60 * MINUTE], // une école entière peut s'inscrire depuis son wifi
+  message: [30, 10 * MINUTE],
+  annonce: [20, 24 * 60 * MINUTE],
+  signalement: [10, 60 * MINUTE],
+};
+// shortcut: compteurs en mémoire, propres à un seul processus et remis à zéro au redémarrage ; passer à la base si plusieurs instances.
+const compteurs = new Map();
+const cleDe = (type, qui) => `${type}:${qui}`;
+// Vrai si la limite est déjà atteinte.
+function limite(type, qui) {
+  const c = compteurs.get(cleDe(type, qui));
+  return Boolean(c && Date.now() < c.fin && c.n >= LIMITES[type][0]);
+}
+function noter(type, qui) {
+  const maintenant = Date.now();
+  if (compteurs.size > 50_000) for (const [cle, c] of compteurs) if (maintenant >= c.fin) compteurs.delete(cle);
+  const cle = cleDe(type, qui);
+  const c = compteurs.get(cle);
+  if (c && maintenant < c.fin) c.n++;
+  else compteurs.set(cle, { n: 1, fin: maintenant + LIMITES[type][1] });
+}
 
 // ——— Annonces et recherche ———
 
@@ -108,45 +153,60 @@ async function geocoder(ville) {
   }
 }
 
-// Vérifie le contenu du fichier, pas son nom ni le type annoncé par le navigateur.
+sharp.cache(false);
+// Vérifie le contenu du fichier, puis le réencode : métadonnées (dont la position GPS) effacées, taille réduite.
 async function lirePhoto(fichier) {
   if (!(fichier instanceof Blob) || fichier.size === 0) return null;
   if (fichier.size > 8e6) return { erreur: 'Choisissez une image de moins de 8 Mo.' };
   const donnees = Buffer.from(await fichier.arrayBuffer());
-  const type = donnees[0] === 0xff && donnees[1] === 0xd8 && donnees[2] === 0xff ? 'image/jpeg'
-    : donnees.subarray(0, 4).toString('hex') === '89504e47' ? 'image/png'
-    : donnees.toString('latin1', 0, 4) === 'RIFF' && donnees.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp'
-    : null;
-  return type ? { donnees, type } : { erreur: 'Choisissez une photo au format JPEG, PNG ou WebP.' };
+  const reconnue = (donnees[0] === 0xff && donnees[1] === 0xd8 && donnees[2] === 0xff)
+    || donnees.subarray(0, 4).toString('hex') === '89504e47'
+    || (donnees.toString('latin1', 0, 4) === 'RIFF' && donnees.toString('latin1', 8, 12) === 'WEBP');
+  if (!reconnue) return { erreur: 'Choisissez une photo au format JPEG, PNG ou WebP.' };
+  try {
+    // limitInputPixels : une image de 20 000 × 20 000 pixels ne doit pas épuiser la mémoire du serveur
+    const image = sharp(donnees, { limitInputPixels: 50e6 }).rotate().flatten({ background: '#ffffff' });
+    const reduire = (cote, qualite) => image.clone()
+      .resize(cote, cote, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: qualite, mozjpeg: true }).toBuffer();
+    const [grande, mini] = await Promise.all([reduire(1600, 82), reduire(480, 78)]);
+    return { grande, mini, type: 'image/jpeg' };
+  } catch {
+    return { erreur: 'Cette photo est illisible ou trop grande. Essayez avec une autre photo.' };
+  }
 }
 
 // ——— Comptes et sessions ———
 
+// Argon2id avec les paramètres recommandés par l'OWASP, rangés dans l'empreinte pour pouvoir les changer plus tard.
+const argon2P = promisify(argon2);
+const ARGON2 = { memory: 19456, passes: 2, parallelism: 1, tagLength: 32 };
+const calculer = (mdp, sel, p) => argon2P('argon2id', { message: mdp, nonce: sel, ...p });
 async function hacherMdp(mdp) {
   const sel = randomBytes(16);
-  return `${sel.toString('hex')}:${(await scryptP(mdp, sel, 64)).toString('hex')}`;
+  const { memory, passes, parallelism } = ARGON2;
+  return `argon2id$m=${memory},t=${passes},p=${parallelism}$${sel.toString('hex')}$${(await calculer(mdp, sel, ARGON2)).toString('hex')}`;
 }
 async function verifierMdp(mdp, stocke) {
-  const [sel, empreinte] = stocke.split(':');
-  return timingSafeEqual(await scryptP(mdp, Buffer.from(sel, 'hex'), 64), Buffer.from(empreinte, 'hex'));
+  const [, params, sel, empreinte] = stocke.split('$');
+  const p = Object.fromEntries(params.split(',').map((x) => x.split('=')));
+  const attendue = Buffer.from(empreinte, 'hex');
+  const calculee = await calculer(mdp, Buffer.from(sel, 'hex'), {
+    memory: Number(p.m), passes: Number(p.t), parallelism: Number(p.p), tagLength: attendue.length,
+  });
+  return timingSafeEqual(calculee, attendue);
 }
+// Calcul fait quand le compte n'existe pas : la réponse prend le même temps, on ne devine pas qui est inscrit.
+const FACTICE = await hacherMdp('factice');
+
+const NOM_COOKIE = PROD ? '__Host-session' : 'session';
+const optionsCookie = (req) => ({ httpOnly: true, sameSite: 'lax', secure: PROD || req.secure, path: '/' });
+const jetonDe = (req) => req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(NOM_COOKIE + '='))?.slice(NOM_COOKIE.length + 1);
 
 async function ouvrirSession(req, res, utilisateur) {
   const jeton = randomBytes(32).toString('base64url');
   await db.query('DELETE FROM sessions WHERE expire_le < now()');
   await db.query(`INSERT INTO sessions (jeton, utilisateur_id, expire_le) VALUES ($1, $2, now() + interval '30 days')`, [sha(jeton), utilisateur]);
-  res.cookie('session', jeton, { httpOnly: true, sameSite: 'lax', secure: req.secure, maxAge: 30 * 864e5 });
-}
-
-// shortcut: compteur en mémoire, remis à zéro au redémarrage et propre à un seul processus ; passer à la base si plusieurs instances.
-const essais = new Map();
-const QUART_HEURE = 15 * 60e3;
-const bloque = (ip) => { const e = essais.get(ip); return Boolean(e && Date.now() - e.depuis < QUART_HEURE && e.n >= 10); };
-function echec(ip) {
-  if (essais.size > 1e4) essais.clear();
-  const e = essais.get(ip);
-  if (!e || Date.now() - e.depuis > QUART_HEURE) essais.set(ip, { n: 1, depuis: Date.now() });
-  else e.n++;
+  res.cookie(NOM_COOKIE, jeton, { ...optionsCookie(req), maxAge: 30 * 864e5 });
 }
 
 // ——— Application ———
@@ -159,28 +219,56 @@ app.use((req, res, next) => {
   res.set({
     'Content-Security-Policy': "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'same-origin',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
   });
   next();
 });
 app.use('/static', express.static(fileURLToPath(new URL('public', import.meta.url)), { maxAge: '1d' }));
 
+// Pour la surveillance du serveur : répond « ok » si la base répond.
+app.get('/sante', async (req, res) => {
+  await db.query('SELECT 1');
+  res.type('text').send('ok');
+});
+
 app.use(async (req, res, next) => {
-  const jeton = req.headers.cookie?.match(/(?:^|;\s*)session=([^;]+)/)?.[1];
+  const jeton = jetonDe(req);
   if (jeton) {
     req.moi = await un(`SELECT u.id, u.prenom, u.ville, u.lat, u.lon,
         (SELECT count(*)::int FROM conversations c WHERE (c.acheteur_id = u.id AND c.non_lu_acheteur) OR (c.vendeur_id = u.id AND c.non_lu_vendeur)) AS non_lus,
         (SELECT count(*)::int FROM favoris f WHERE f.utilisateur_id = u.id) AS nb_favoris
       FROM sessions s JOIN utilisateurs u ON u.id = s.utilisateur_id WHERE s.jeton = $1 AND s.expire_le > now()`, [sha(jeton)]);
   }
+  // une page personnelle ne doit pas réapparaître avec le bouton Retour sur un ordinateur partagé
+  if (req.moi) res.set('Cache-Control', 'no-store');
   next();
 });
 
-// Formulaires : refuse les envois venus d'un autre site, puis lit le corps (texte ou multipart).
+// Un envoi venu d'un autre site : Sec-Fetch-Site le dit, sinon on compare Origin à l'adresse du site.
+function autreSite(req) {
+  const site = req.headers['sec-fetch-site'];
+  if (site) return site === 'cross-site' || site === 'same-site';
+  const origine = req.headers.origin;
+  if (!origine) return false;
+  try {
+    return new URL(origine).host !== req.headers.host;
+  } catch {
+    return true; // « null » ou illisible
+  }
+}
+
+// Formulaires : refuse les envois d'un autre site, puis lit le corps (texte ou multipart).
+// Seul le dépôt d'annonce, une fois connecté, peut envoyer une photo.
 app.use(async (req, res, next) => {
   if (req.method !== 'POST') return next();
-  if (['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) return res.status(403).send('Requête refusée.');
-  if (!(Number(req.headers['content-length']) <= 10e6)) return res.status(413).send('Envoi trop volumineux.');
+  if (autreSite(req)) return res.status(403).send('Requête refusée.');
+  const max = req.path === '/donner' && req.moi ? 10e6 : 64e3;
+  if (!(Number(req.headers['content-length']) <= max)) {
+    return rendre(req, res, { titre: 'Envoi trop volumineux', statut: 413, contenu: v.erreur('Envoi trop volumineux', 'Ce que vous avez envoyé est trop lourd. Pour une photo, choisissez une image plus légère.') });
+  }
   try {
     req.form = await new Response(Readable.toWeb(req), { headers: { 'content-type': req.headers['content-type'] ?? '' } }).formData();
   } catch {
@@ -191,8 +279,9 @@ app.use(async (req, res, next) => {
 
 app.param('id', (req, res, next, id) => (/^\d{1,9}$/.test(id) ? next() : next('route')));
 
-const rendre = (req, res, { titre, courant, contenu, statut = 200 }) =>
+function rendre(req, res, { titre, courant, contenu, statut = 200 }) {
   res.status(statut).type('html').send(String(v.page({ titre, moi: req.moi, courant, contenu })));
+}
 const pasTrouve = (req, res) =>
   rendre(req, res, { titre: 'Page introuvable', statut: 404, contenu: v.erreur('Page introuvable', 'Cette page n’existe pas, ou l’annonce a été retirée.') });
 
@@ -229,10 +318,12 @@ app.get('/annonces/:id', async (req, res) => {
 });
 
 app.get('/annonces/:id/photo', async (req, res) => {
-  const p = await un('SELECT photo, photo_type FROM annonces WHERE id = $1 AND photo IS NOT NULL', [req.params.id]);
+  const mini = req.query.taille === 'mini';
+  const p = await un(`SELECT CASE WHEN $2 THEN coalesce(photo_mini, photo) ELSE photo END AS donnees, photo_type
+    FROM annonces WHERE id = $1 AND photo IS NOT NULL`, [req.params.id, mini]);
   if (!p) return res.sendStatus(404);
   // l'adresse change avec la photo (?v=…), elle peut donc rester en cache
-  res.set('Cache-Control', 'public, max-age=31536000, immutable').type(p.photo_type).send(p.photo);
+  res.set('Cache-Control', 'public, max-age=31536000, immutable').type(p.photo_type).send(p.donnees);
 });
 
 app.post('/annonces/:id/favori', connecte, async (req, res) => {
@@ -257,17 +348,21 @@ app.post('/annonces/:id/contacter', connecte, async (req, res) => {
   if (!a) return pasTrouve(req, res);
   const contenu = champ(req, 'texte', 2000);
   if (!contenu) return res.redirect(303, `/annonces/${a.id}`);
+  if (limite('message', req.moi.id)) return res.redirect(303, `/annonces/${a.id}?info=trop`);
   const { id } = await un(`INSERT INTO conversations (annonce_id, acheteur_id, vendeur_id) VALUES ($1, $2, $3)
     ON CONFLICT (annonce_id, acheteur_id) DO UPDATE SET maj_le = now() RETURNING id`, [a.id, req.moi.id, a.vendeur_id]);
   await envoyer(id, req.moi.id, contenu);
+  noter('message', req.moi.id);
   res.redirect(303, `/messages/${id}#fin`);
 });
 
 app.post('/annonces/:id/signaler', connecte, async (req, res) => {
   const motif = parmi(req.form.get('motif'), MOTIFS.map(([id]) => id));
+  if (motif && limite('signalement', req.moi.id)) return res.redirect(303, `/annonces/${req.params.id}?info=trop`);
   if (motif) {
     await db.query(`INSERT INTO signalements (annonce_id, auteur_id, motif)
       SELECT id, $2, $3 FROM annonces WHERE id = $1 AND vendeur_id <> $2 ON CONFLICT DO NOTHING`, [req.params.id, req.moi.id, motif]);
+    noter('signalement', req.moi.id);
   }
   res.redirect(303, `/annonces/${req.params.id}${motif ? '?info=signalement' : ''}`);
 });
@@ -330,6 +425,8 @@ app.post('/donner', connecte, async (req, res) => {
     const existe = await un('SELECT extract(epoch FROM photo_maj)::bigint AS photo_v FROM annonces WHERE id = $1 AND vendeur_id = $2', [f.id, req.moi.id]);
     if (!existe) return pasTrouve(req, res);
     f.photo_v = existe.photo_v;
+  } else if (limite('annonce', req.moi.id)) {
+    return pageDonner(req, res, f, { general: 'Vous avez déposé beaucoup d’annonces aujourd’hui. Réessayez demain.' }, 429);
   }
   const e = {};
   const prix = Math.round(Number(f.prix.replace(',', '.')) * 100) / 100;
@@ -353,18 +450,19 @@ app.post('/donner', connecte, async (req, res) => {
   const valeurs = [
     req.moi.id, f.titre, f.mode, f.mode === 'vente' ? prix : null, f.categorie, f.niveau, f.etat, f.description,
     ville, lieu?.lat ?? null, lieu?.lon ?? null, f.remise, norm([f.titre, f.description, ville, f.niveau, categorie].join(' ')),
-    photo?.donnees ?? null, photo?.type ?? null,
+    photo?.grande ?? null, photo?.mini ?? null, photo?.type ?? null,
   ];
   if (f.id) {
     await db.query(`UPDATE annonces SET titre = $2, mode = $3, prix = $4, categorie = $5, niveau = $6, etat = $7, description = $8,
         ville = $9, lat = $10, lon = $11, remise = $12, recherche = $13,
-        photo = coalesce($14, photo), photo_type = coalesce($15, photo_type),
-        photo_maj = CASE WHEN $14::bytea IS NULL THEN photo_maj ELSE now() END
-      WHERE id = $16 AND vendeur_id = $1`, [...valeurs, f.id]);
+        photo = coalesce($14, photo), photo_mini = CASE WHEN $14::bytea IS NULL THEN photo_mini ELSE $15 END,
+        photo_type = coalesce($16, photo_type), photo_maj = CASE WHEN $14::bytea IS NULL THEN photo_maj ELSE now() END
+      WHERE id = $17 AND vendeur_id = $1`, [...valeurs, f.id]);
   } else {
     await db.query(`INSERT INTO annonces (vendeur_id, titre, mode, prix, categorie, niveau, etat, description, ville, lat, lon, remise,
-        recherche, photo, photo_type, photo_maj)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END)`, valeurs);
+        recherche, photo, photo_mini, photo_type, photo_maj)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END)`, valeurs);
+    noter('annonce', req.moi.id);
   }
   res.redirect(303, `/donner/mes?info=${f.id ? 'modifiee' : 'publiee'}`);
 });
@@ -416,7 +514,9 @@ app.post('/messages/:id', connecte, async (req, res) => {
   if (!conv) return pasTrouve(req, res);
   const contenu = champ(req, 'texte', 2000);
   if (!contenu) return res.redirect(303, `/messages/${conv.id}?info=vide#fin`);
+  if (limite('message', req.moi.id)) return res.redirect(303, `/messages/${conv.id}?info=trop#fin`);
   await envoyer(conv.id, req.moi.id, contenu);
+  noter('message', req.moi.id);
   res.redirect(303, `/messages/${conv.id}#fin`);
 });
 
@@ -459,16 +559,22 @@ app.get('/compte', (req, res) => {
 });
 
 app.post('/compte/inscription', async (req, res) => {
-  const valeurs = { prenom: champ(req, 'prenom', 40), email: champ(req, 'email').toLowerCase() };
+  const valeurs = { prenom: champ(req, 'prenom', 40), email: champ(req, 'email').toLowerCase(), majeur: req.form.get('majeur') === 'oui' };
   const mdp = String(req.form.get('mdp') ?? '');
   const suite = sur(req.form.get('suite')) ?? '/';
+  const ip = reseau(req.ip);
+  if (limite('inscription', ip)) {
+    return pageConnexion(req, res, { inscription: true, v: valeurs, suite, statut: 429, erreurs: { general: 'Trop d’inscriptions depuis votre connexion. Réessayez dans une heure.' } });
+  }
+  noter('inscription', ip);
   const erreurs = {};
   if (!valeurs.prenom) erreurs.prenom = 'Indiquez votre prénom.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valeurs.email)) erreurs.email = 'Indiquez une adresse e-mail valide.';
   if (mdp.length < 8 || mdp.length > 200) erreurs.mdp = 'Indiquez un mot de passe de 8 à 200 caractères.';
+  if (!valeurs.majeur) erreurs.majeur = 'Seuls les adultes peuvent créer un compte. Un parent peut publier pour son enfant.';
   let u = null;
   if (!Object.keys(erreurs).length) {
-    u = await un(`INSERT INTO utilisateurs (prenom, email, mdp) VALUES ($1, $2, $3)
+    u = await un(`INSERT INTO utilisateurs (prenom, email, mdp, majeur_declare_le) VALUES ($1, $2, $3, now())
       ON CONFLICT (email) DO NOTHING RETURNING id`, [valeurs.prenom, valeurs.email, await hacherMdp(mdp)]);
     if (!u) erreurs.email = 'Un compte existe déjà avec cette adresse. Connectez-vous.';
   }
@@ -480,23 +586,27 @@ app.post('/compte/inscription', async (req, res) => {
 app.post('/compte/connexion', async (req, res) => {
   const valeurs = { email: champ(req, 'email').toLowerCase() };
   const suite = sur(req.form.get('suite')) ?? '/';
-  if (bloque(req.ip)) {
+  const ip = reseau(req.ip);
+  if (limite('connexionIp', ip) || limite('connexionCompte', valeurs.email)) {
     return pageConnexion(req, res, { v: valeurs, suite, statut: 429, erreurs: { general: 'Trop de tentatives. Réessayez dans un quart d’heure.' } });
   }
   const u = await un('SELECT id, mdp FROM utilisateurs WHERE email = $1', [valeurs.email]);
-  if (!u || !(await verifierMdp(String(req.form.get('mdp') ?? ''), u.mdp))) {
-    echec(req.ip);
+  const correct = await verifierMdp(String(req.form.get('mdp') ?? ''), u?.mdp ?? FACTICE);
+  if (!u || !correct) {
+    // une réussite sur un autre compte ne remet jamais ces compteurs à zéro
+    noter('connexionIp', ip);
+    noter('connexionCompte', valeurs.email);
     return pageConnexion(req, res, { v: valeurs, suite, statut: 401, erreurs: { general: 'Adresse e-mail ou mot de passe incorrect.' } });
   }
-  essais.delete(req.ip);
+  compteurs.delete(cleDe('connexionCompte', valeurs.email));
   await ouvrirSession(req, res, u.id);
   res.redirect(303, suite);
 });
 
 app.post('/compte/deconnexion', async (req, res) => {
-  const jeton = req.headers.cookie?.match(/(?:^|;\s*)session=([^;]+)/)?.[1];
+  const jeton = jetonDe(req);
   if (jeton) await db.query('DELETE FROM sessions WHERE jeton = $1', [sha(jeton)]);
-  res.clearCookie('session').redirect(303, '/');
+  res.clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/');
 });
 
 app.post('/compte/profil', connecte, async (req, res) => {
@@ -511,9 +621,19 @@ app.post('/compte/profil', connecte, async (req, res) => {
   res.redirect(303, '/compte?info=profil');
 });
 
+// Action définitive : on redemande le mot de passe, au cas où la session serait restée ouverte.
 app.post('/compte/supprimer', connecte, async (req, res) => {
+  const u = await un('SELECT email, mdp FROM utilisateurs WHERE id = $1', [req.moi.id]);
+  const valeurs = { prenom: req.moi.prenom, ville: req.moi.ville ?? '' };
+  if (limite('connexionCompte', u.email)) {
+    return pageCompte(req, res, valeurs, { mdpSuppression: 'Trop de tentatives. Réessayez dans un quart d’heure.' }, 429);
+  }
+  if (!(await verifierMdp(String(req.form.get('mdp') ?? ''), u.mdp))) {
+    noter('connexionCompte', u.email);
+    return pageCompte(req, res, valeurs, { mdpSuppression: 'Mot de passe incorrect.' }, 400);
+  }
   await db.query('DELETE FROM utilisateurs WHERE id = $1', [req.moi.id]);
-  res.clearCookie('session').redirect(303, '/?info=compte-supprime');
+  res.clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/?info=compte-supprime');
 });
 
 app.use(pasTrouve);
@@ -525,5 +645,12 @@ app.use((err, req, res, next) => {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '127.0.0.1', () => console.log(`Seconde Classe : http://localhost:${port}`));
+  const serveur = app.listen(port, '127.0.0.1', () => console.log(`Seconde Classe : http://localhost:${port}`));
+  serveur.headersTimeout = 15_000;
+  serveur.requestTimeout = 60_000;
+  // Arrêt propre (redémarrage, mise à jour) : on finit les requêtes en cours, puis on ferme la base.
+  process.on('SIGTERM', () => {
+    serveur.close(() => db.end().then(() => process.exit(0)));
+    setTimeout(() => process.exit(1), 10_000).unref();
+  });
 }

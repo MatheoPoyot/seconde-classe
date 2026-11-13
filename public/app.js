@@ -9,7 +9,7 @@ document.addEventListener('change', (e) => {
   if (form?.id === 'recherche' && e.target.type !== 'search') form.requestSubmit();
 });
 
-// Avant l'envoi, la photo est réduite et ses métadonnées (dont la position GPS) sont retirées.
+// Avant l'envoi, la photo est réduite pour partir plus vite. Le serveur la réencode de toute façon (métadonnées, GPS).
 const photo = document.querySelector('input[type="file"][name="photo"]');
 photo?.addEventListener('change', async () => {
   const fichier = photo.files[0];
