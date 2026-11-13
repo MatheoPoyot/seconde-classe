@@ -664,8 +664,8 @@ app.post('/messages/:id/avis', connecte, async (req, res) => {
 
 // ——— Compte ———
 
-const pageConnexion = (req, res, { inscription, v: valeurs, erreurs, suite, statut = 200 }) =>
-  rendre(req, res, { titre: inscription ? 'Créer un compte' : 'Se connecter', courant: 'compte', statut, contenu: v.connexion({ inscription, v: valeurs, erreurs, suite }) });
+const pageConnexion = (req, res, { inscription = false, v: valeurs = {}, erreurs = {}, suite, statut = 200 }) =>
+  rendre(req, res, { titre: inscription ? 'Créer un compte' : 'Se connecter', courant: 'compte', statut, vue: 'connexion', props: { inscription, v: valeurs, erreurs, suite } });
 
 async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrouve = {}) {
   const moi = req.moi;
@@ -678,9 +678,14 @@ async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrou
   }
   const avis = await q(`SELECT a.note, a.texte, u.prenom AS auteur FROM avis a JOIN utilisateurs u ON u.id = a.auteur_id
     WHERE a.cible_id = $1 ORDER BY a.cree_le DESC LIMIT 50`, [moi.id]);
+  const { recherche, trouves } = annuaireTrouve;
   rendre(req, res, {
-    titre: 'Mon compte', courant: 'compte', statut,
-    contenu: v.compte({ v: valeurs, erreurs, alertes, avis, info: info(req), etablissements, ...annuaireTrouve }),
+    titre: 'Mon compte', courant: 'compte', statut, vue: 'compte',
+    props: {
+      v: valeurs, erreurs, avis, info: info(req), etablissements, recherche,
+      alertes: alertes.map((al) => ({ id: al.id, texte: al.texte, nouvelles: al.nouvelles })),
+      trouves: trouves && trouves.map((e) => ({ uai: e.uai, nom: e.nom, type: e.type, commune: e.commune })),
+    },
   });
 }
 

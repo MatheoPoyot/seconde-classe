@@ -4,6 +4,7 @@ import { Horloge } from './horloge';
 import type { Moi } from './types';
 import { Annonce } from './vues/Annonce';
 import { Chercher } from './vues/Chercher';
+import { Compte, Connexion } from './vues/Compte';
 import { Donner, MesAnnonces } from './vues/Donner';
 import { Erreur } from './vues/Erreur';
 import { Messages } from './vues/Messages';
@@ -12,6 +13,8 @@ import { Messages } from './vues/Messages';
 const VUES: Record<string, ComponentType<any>> = {
   annonce: Annonce,
   chercher: Chercher,
+  compte: Compte,
+  connexion: Connexion,
   donner: Donner,
   mesAnnonces: MesAnnonces,
   messages: Messages,
