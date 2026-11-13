@@ -1,13 +1,14 @@
 import { argon2, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { parse } from 'node:querystring';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import express from 'express';
 import pg from 'pg';
+import qrcode from 'qrcode-generator';
 import sharp from 'sharp';
-import * as v from './vues.js';
-import { CATEGORIES, ETATS, MOTIFS, NIVEAUX, PAR_PAGE } from './vues.js';
+import { article, CATEGORIES, decrire, ETATS, MOTIFS, NIVEAUX, PAR_PAGE, prixTexte, urlPhoto, versRecherche } from './commun.js';
 
 if (!process.env.DATABASE_URL) throw new Error('Définissez DATABASE_URL, par exemple postgres://seconde:motdepasse@localhost/seconde_classe');
 const PROD = process.env.NODE_ENV === 'production';
@@ -118,8 +119,9 @@ function annoncesSql(r, moi) {
   let km = 'NULL::numeric';
   if (moi?.lat != null) {
     const lat = r.$(moi.lat), lon = r.$(moi.lon);
-    km = `round((6371 * acos(least(1, cos(radians(${lat})) * cos(radians(a.lat)) * cos(radians(a.lon) - radians(${lon}))
-      + sin(radians(${lat})) * sin(radians(a.lat)))))::numeric)`;
+    // sans coordonnées, pas de distance (least() ignorerait le NULL et donnerait 0 km)
+    km = `CASE WHEN a.lat IS NOT NULL THEN round((6371 * acos(least(1, cos(radians(${lat})) * cos(radians(a.lat)) * cos(radians(a.lon) - radians(${lon}))
+      + sin(radians(${lat})) * sin(radians(a.lat)))))::numeric) END`;
   }
   const favori = moi ? `EXISTS (SELECT 1 FROM favoris f WHERE f.annonce_id = a.id AND f.utilisateur_id = ${r.$(moi.id)})` : 'false';
   return `SELECT a.id, a.vendeur_id, a.titre, a.mode, a.prix, a.categorie, a.niveau, a.etat, a.description, a.ville,
@@ -239,6 +241,21 @@ async function verifierMdp(mdp, stocke) {
 // Calcul fait quand le compte n'existe pas : la réponse prend le même temps, on ne devine pas qui est inscrit.
 const FACTICE = await hacherMdp('factice');
 
+// ——— Front React (construit par `npm run build`) ———
+
+const dist = new URL('dist/', import.meta.url);
+let rendrePage, RESSOURCES;
+try {
+  ({ rendrePage } = await import(new URL('serveur/entree-serveur.js', dist)));
+  const entree = JSON.parse(readFileSync(new URL('client/.vite/manifest.json', dist), 'utf8'))['front/entree-client.tsx'];
+  RESSOURCES = {
+    js: '/' + entree.file, css: (entree.css ?? []).map((f) => '/' + f),
+    polices: (entree.assets ?? []).filter((f) => f.endsWith('.woff2')).map((f) => '/' + f),
+  };
+} catch (cause) {
+  throw new Error('Le front n’est pas construit : lancez npm run build.', { cause });
+}
+
 const NOM_COOKIE = PROD ? '__Host-session' : 'session';
 const optionsCookie = (req) => ({ httpOnly: true, sameSite: 'lax', secure: PROD || req.secure, path: '/' });
 const jetonDe = (req) => req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(NOM_COOKIE + '='))?.slice(NOM_COOKIE.length + 1);
@@ -257,8 +274,10 @@ app.set('trust proxy', 'loopback');
 app.disable('x-powered-by');
 
 app.use((req, res, next) => {
+  // le nonce n'autorise que la feuille de style que Radix ajoute pour bloquer le défilement derrière une fenêtre
+  res.locals.nonce = randomBytes(16).toString('base64');
   res.set({
-    'Content-Security-Policy': "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+    'Content-Security-Policy': `default-src 'self'; style-src 'self' 'nonce-${res.locals.nonce}'; img-src 'self' blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'`,
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'same-origin',
@@ -268,6 +287,8 @@ app.use((req, res, next) => {
   next();
 });
 app.use('/static', express.static(fileURLToPath(new URL('public', import.meta.url)), { maxAge: '1d' }));
+// fichiers du front : leur nom change à chaque build, ils peuvent rester un an en cache
+app.use('/assets', express.static(fileURLToPath(new URL('client/assets', dist)), { immutable: true, maxAge: '1y', index: false }));
 
 // Pour la surveillance du serveur : répond « ok » si la base répond.
 app.get('/sante', async (req, res) => {
@@ -309,7 +330,7 @@ app.use(async (req, res, next) => {
   if (autreSite(req)) return res.status(403).send('Requête refusée.');
   const max = req.path === '/donner' && req.moi ? 10e6 : 64e3;
   if (!(Number(req.headers['content-length']) <= max)) {
-    return rendre(req, res, { titre: 'Envoi trop volumineux', statut: 413, contenu: v.erreur('Envoi trop volumineux', 'Ce que vous avez envoyé est trop lourd. Pour une photo, choisissez une image plus légère.') });
+    return rendre(req, res, { ...erreur('Envoi trop volumineux', 'Ce que vous avez envoyé est trop lourd. Pour une photo, choisissez une image plus légère.'), statut: 413 });
   }
   try {
     req.form = await new Response(Readable.toWeb(req), { headers: { 'content-type': req.headers['content-type'] ?? '' } }).formData();
@@ -325,7 +346,20 @@ app.param('uai', (req, res, next, uai) => (UAI.test(uai) ? next() : next('route'
 // Adresse complète du site, pour les liens partagés et les aperçus (Nginx transmet Host et le protocole).
 const origine = (req) => `${req.protocol}://${req.get('host')}`;
 
-function rendre(req, res, { titre, courant, contenu, statut = 200, partage = {} }) {
+// Ce qu'une carte d'annonce montre : jamais le lieu de remise, l'établissement ni l'identifiant du vendeur.
+const pourCarte = (a, moi) => ({
+  id: a.id, titre: a.titre, mode: a.mode, prix: a.prix, categorie: a.categorie, niveau: a.niveau, etat: a.etat, ville: a.ville,
+  statut: a.statut, cree_le: a.cree_le, photo_v: a.photo_v, km: a.km, favori: a.favori, mien: a.vendeur_id === moi?.id,
+});
+
+// Ce que le navigateur reçoit de `moi` : ni son identifiant, ni ses coordonnées.
+const pourMoi = (moi) => moi && {
+  prenom: moi.prenom, ville: moi.ville, situe: moi.lat != null,
+  non_lus: moi.non_lus, nb_favoris: moi.nb_favoris, nb_etablissements: moi.nb_etablissements,
+};
+
+// `props` part aussi en JSON dans la page, lisible par tous : chaque route n'y met que ce que la page montre.
+function rendre(req, res, { titre, courant, vue, props = {}, statut = 200, partage = {} }) {
   const apercu = {
     titre: titre ?? 'Seconde Classe',
     description: 'Les familles donnent ou revendent leurs fournitures scolaires près de chez vous. Vos fournitures méritent une seconde rentrée.',
@@ -333,10 +367,13 @@ function rendre(req, res, { titre, courant, contenu, statut = 200, partage = {} 
     ...partage,
   };
   apercu.image = origine(req) + apercu.image;
-  res.status(statut).type('html').send(String(v.page({ titre, moi: req.moi, courant, contenu, apercu })));
+  res.status(statut).type('html').send(rendrePage({
+    vue, props, titre, apercu, moi: pourMoi(req.moi), courant, maintenant: Date.now(), nonce: res.locals.nonce, ressources: RESSOURCES,
+  }));
 }
+const erreur = (titre, texte) => ({ titre, vue: 'erreur', props: { titre, texte } });
 const pasTrouve = (req, res) =>
-  rendre(req, res, { titre: 'Page introuvable', statut: 404, contenu: v.erreur('Page introuvable', 'Cette page n’existe pas, ou l’annonce a été retirée.') });
+  rendre(req, res, { ...erreur('Page introuvable', 'Cette page n’existe pas, ou l’annonce a été retirée.'), statut: 404 });
 
 function connecte(req, res, next) {
   if (req.moi) return next();
@@ -355,8 +392,8 @@ app.get('/', async (req, res) => {
   const annonces = await q(`SELECT a.*, count(*) OVER ()::int AS total FROM (${annoncesSql(r, req.moi)}) a
     WHERE ${filtres(r, p, req.moi).join(' AND ')} ORDER BY ${TRIS[p.tri]} LIMIT ${PAR_PAGE} OFFSET ${(p.page - 1) * PAR_PAGE}`, r.args);
   rendre(req, res, {
-    courant: 'chercher',
-    contenu: v.chercher({ p, moi: req.moi, annonces, total: annonces[0]?.total ?? 0, info: info(req), nomEtab }),
+    courant: 'chercher', vue: 'chercher',
+    props: { p, annonces: annonces.map((a) => pourCarte(a, req.moi)), total: annonces[0]?.total ?? 0, info: info(req), nomEtab },
   });
 });
 
@@ -374,12 +411,19 @@ app.get('/annonces/:id', async (req, res) => {
   const r2 = requete();
   const similaires = await q(`SELECT * FROM (${annoncesSql(r2, moi)}) a WHERE a.categorie = ${r2.$(a.categorie)}
     AND a.id <> ${r2.$(a.id)} AND a.statut <> 'terminee' ORDER BY a.cree_le DESC LIMIT 4`, r2.args);
+  const detail = {
+    ...pourCarte(a, moi), description: a.description, conv_id: a.conv_id,
+    vendeur_prenom: a.vendeur_prenom, vendeur_depuis: a.vendeur_depuis, vendeur_note: a.vendeur_note, vendeur_avis: a.vendeur_avis,
+    // le lieu de remise et l'école ne vont qu'aux membres connectés
+    ...(moi && { remise: a.remise, uai: a.uai, etab_nom: a.etab_nom, etab_commune: a.etab_commune }),
+  };
   rendre(req, res, {
-    titre: a.titre, courant: 'chercher', contenu: v.annonce({ a, moi, similaires, info: info(req) }),
+    titre: a.titre, courant: 'chercher', vue: 'annonce',
+    props: { a: detail, similaires: similaires.map((s) => pourCarte(s, moi)), info: info(req) },
     // l'aperçu d'un lien partagé ne montre ni l'école ni le lieu de remise
     partage: {
-      description: `${v.prixTexte(a.mode, a.prix)} · ${a.ville}. ${a.description.slice(0, 150)}`,
-      ...(a.photo_v && { image: v.urlPhoto(a, 'mini') }),
+      description: `${prixTexte(a.mode, a.prix)} · ${a.ville}. ${a.description.slice(0, 150)}`,
+      ...(a.photo_v && { image: urlPhoto(a, 'mini') }),
     },
   });
 });
@@ -449,10 +493,10 @@ app.post('/annonces/:id/supprimer', connecte, async (req, res) => {
 
 app.post('/alertes', connecte, async (req, res) => {
   const p = lireRecherche(parse(String(req.form.get('recherche') ?? '')));
-  const recherche = v.versRecherche({ ...p, page: 1, tri: 'recent', favoris: false });
+  const recherche = versRecherche({ ...p, page: 1, tri: 'recent', favoris: false });
   const nomEtab = p.etab && p.etab !== 'mes' ? (await un('SELECT nom FROM etablissements WHERE uai = $1', [p.etab]))?.nom : null;
   await db.query(`INSERT INTO alertes (utilisateur_id, recherche, texte)
-    SELECT $1, $2, $3 WHERE (SELECT count(*) FROM alertes WHERE utilisateur_id = $1) < 20`, [req.moi.id, recherche, v.decrire(p, nomEtab)]);
+    SELECT $1, $2, $3 WHERE (SELECT count(*) FROM alertes WHERE utilisateur_id = $1) < 20`, [req.moi.id, recherche, decrire(p, nomEtab)]);
   res.redirect(303, `/?${recherche ? recherche + '&' : ''}info=alerte`);
 });
 
@@ -472,7 +516,12 @@ app.post('/alertes/:id/supprimer', connecte, async (req, res) => {
 async function pageDonner(req, res, f, erreurs, statut = 200, photoPerdue = false, etablissements) {
   const { n } = await un('SELECT count(*)::int AS n FROM annonces WHERE vendeur_id = $1', [req.moi.id]);
   etablissements ??= await mesEtablissements(req.moi.id);
-  rendre(req, res, { titre: 'Donner', courant: 'donner', statut, contenu: v.donner({ f, erreurs, nbMes: n, photoPerdue, etablissements }) });
+  const champs = ['mode', 'prix', 'titre', 'categorie', 'niveau', 'etat', 'description', 'ville', 'remise', 'uai'];
+  const formulaire = { id: f.id ?? null, photo_v: f.photo_v ?? null, ...Object.fromEntries(champs.map((c) => [c, f[c] ?? ''])) };
+  rendre(req, res, {
+    titre: 'Donner', courant: 'donner', statut, vue: 'donner',
+    props: { f: formulaire, erreurs, nbMes: n, photoPerdue, etablissements },
+  });
 }
 
 app.get('/donner', connecte, async (req, res) => {
@@ -545,10 +594,11 @@ app.post('/donner', connecte, async (req, res) => {
 });
 
 app.get('/donner/mes', connecte, async (req, res) => {
-  const annonces = await q(`SELECT id, titre, mode, prix, statut FROM annonces WHERE vendeur_id = $1 ORDER BY cree_le DESC`, [req.moi.id]);
+  const annonces = await q(`SELECT id, titre, mode, prix, statut, categorie, extract(epoch FROM photo_maj)::bigint AS photo_v
+    FROM annonces WHERE vendeur_id = $1 ORDER BY cree_le DESC`, [req.moi.id]);
   rendre(req, res, {
-    titre: 'Mes annonces', courant: 'donner',
-    contenu: v.mesAnnonces({ annonces, supprimer: Number(req.query.supprimer), info: info(req) }),
+    titre: 'Mes annonces', courant: 'donner', vue: 'mesAnnonces',
+    props: { annonces, supprimer: Number(req.query.supprimer), info: info(req) },
   });
 });
 
@@ -556,7 +606,7 @@ app.get('/donner/mes', connecte, async (req, res) => {
 
 app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
   const moi = req.moi.id;
-  const conversations = await q(`SELECT c.id, c.annonce_id, a.titre, a.mode, a.prix,
+  const conversations = await q(`SELECT c.id, c.annonce_id, a.titre, a.mode, a.prix, extract(epoch FROM a.photo_maj)::bigint AS photo_v,
       CASE WHEN c.acheteur_id = $1 THEN v.prenom ELSE ach.prenom END AS avec,
       CASE WHEN c.acheteur_id = $1 THEN c.non_lu_acheteur ELSE c.non_lu_vendeur END AS non_lu
     FROM conversations c LEFT JOIN annonces a ON a.id = c.annonce_id
@@ -578,11 +628,13 @@ app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
     monAvis = await un('SELECT note, texte FROM avis WHERE conversation_id = $1 AND auteur_id = $2', [conv.id, moi]);
   }
   rendre(req, res, {
-    titre: 'Messages', courant: 'messages',
-    contenu: v.messages({
-      conversations, conv, msgs, moi: req.moi, info: info(req), peutNoter, monAvis,
+    titre: 'Messages', courant: 'messages', vue: 'messages',
+    props: {
+      conversations, conv: conv ?? null, peutNoter, monAvis: monAvis ?? null, info: info(req), ouverte: Boolean(req.params.id),
+      // qui a écrit quoi, sans les identifiants des membres
+      msgs: msgs.map((m) => ({ de_moi: m.auteur_id === moi, texte: m.texte, cree_le: m.cree_le })),
       erreurMessage: req.query.info === 'vide' ? 'Écrivez votre message.' : undefined,
-    }),
+    },
   });
 });
 
@@ -613,8 +665,8 @@ app.post('/messages/:id/avis', connecte, async (req, res) => {
 
 // ——— Compte ———
 
-const pageConnexion = (req, res, { inscription, v: valeurs, erreurs, suite, statut = 200 }) =>
-  rendre(req, res, { titre: inscription ? 'Créer un compte' : 'Se connecter', courant: 'compte', statut, contenu: v.connexion({ inscription, v: valeurs, erreurs, suite }) });
+const pageConnexion = (req, res, { inscription = false, v: valeurs = {}, erreurs = {}, suite, statut = 200 }) =>
+  rendre(req, res, { titre: inscription ? 'Créer un compte' : 'Se connecter', courant: 'compte', statut, vue: 'connexion', props: { inscription, v: valeurs, erreurs, suite } });
 
 async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrouve = {}) {
   const moi = req.moi;
@@ -627,9 +679,14 @@ async function pageCompte(req, res, valeurs, erreurs, statut = 200, annuaireTrou
   }
   const avis = await q(`SELECT a.note, a.texte, u.prenom AS auteur FROM avis a JOIN utilisateurs u ON u.id = a.auteur_id
     WHERE a.cible_id = $1 ORDER BY a.cree_le DESC LIMIT 50`, [moi.id]);
+  const { recherche, trouves } = annuaireTrouve;
   rendre(req, res, {
-    titre: 'Mon compte', courant: 'compte', statut,
-    contenu: v.compte({ v: valeurs, erreurs, alertes, avis, info: info(req), etablissements, ...annuaireTrouve }),
+    titre: 'Mon compte', courant: 'compte', statut, vue: 'compte',
+    props: {
+      v: valeurs, erreurs, avis, info: info(req), etablissements, recherche,
+      alertes: alertes.map((al) => ({ id: al.id, texte: al.texte, nouvelles: al.nouvelles })),
+      trouves: trouves && trouves.map((e) => ({ uai: e.uai, nom: e.nom, type: e.type, commune: e.commune })),
+    },
   });
 }
 
@@ -668,18 +725,33 @@ app.get('/etablissements/:uai', async (req, res) => {
       ORDER BY a.cree_le DESC LIMIT 8`, r.args);
   }
   rendre(req, res, {
-    titre: e.nom, contenu: v.etablissement({ e, moi, annonces, adresse: origine(req), info: info(req) }),
+    titre: e.nom, vue: 'etablissement',
+    props: {
+      e: { uai: e.uai, nom: e.nom, type: e.type, commune: e.commune, familles: e.familles, en_cours: e.en_cours, membre: e.membre },
+      annonces: annonces.map((a) => pourCarte(a, moi)), adresse: origine(req), info: info(req),
+    },
     partage: {
-      titre: `Les familles ${v.article(e.nom)}${e.nom} sur Seconde Classe`,
-      description: `${e.familles} famille${e.familles > 1 ? 's' : ''} ${v.article(e.nom)}${e.nom} (${e.commune}) donnent et revendent leurs fournitures scolaires. Rejoignez-les.`,
+      titre: `Les familles ${article(e.nom)}${e.nom} sur Seconde Classe`,
+      description: `${e.familles} famille${e.familles > 1 ? 's' : ''} ${article(e.nom)}${e.nom} (${e.commune}) donnent et revendent leurs fournitures scolaires. Rejoignez-les.`,
     },
   });
 });
 
+// Les cases noires d'un QR code, en chemin SVG : calculées ici, la bibliothèque ne part pas dans le navigateur.
+function qr(texte) {
+  const code = qrcode(0, 'M');
+  code.addData(texte);
+  code.make();
+  const n = code.getModuleCount();
+  let d = '';
+  for (let l = 0; l < n; l++) for (let c = 0; c < n; c++) if (code.isDark(l, c)) d += `M${c} ${l}h1v1h-1z`;
+  return { n, d };
+}
+
 app.get('/etablissements/:uai/affiche', async (req, res) => {
   const e = await un('SELECT uai, nom, commune FROM etablissements WHERE uai = $1', [req.params.uai]);
   if (!e) return pasTrouve(req, res);
-  rendre(req, res, { titre: `Affiche : ${e.nom}`, contenu: v.affiche({ e, adresse: origine(req) }) });
+  rendre(req, res, { titre: `Affiche : ${e.nom}`, vue: 'affiche', props: { e, adresse: origine(req), qr: qr(`${origine(req)}/etablissements/${e.uai}`) } });
 });
 
 app.post('/etablissements/:uai/rejoindre', connecte, async (req, res) => {
@@ -793,7 +865,7 @@ app.use(pasTrouve);
 app.use((err, req, res, next) => {
   console.error(err);
   if (res.headersSent) return next(err);
-  rendre(req, res, { titre: 'Erreur', statut: 500, contenu: v.erreur('Une erreur est survenue', 'Réessayez dans un instant.') });
+  rendre(req, res, { ...erreur('Une erreur est survenue', 'Réessayez dans un instant.'), statut: 500 });
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

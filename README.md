@@ -1,7 +1,7 @@
 # Seconde Classe
 
 Le site d'annonces de l'école : les parents donnent ou revendent les fournitures de leurs enfants, selon l'objet.
-Design : la maquette et le design system « Seconde Classe » (polices, couleurs et composants dans `public/ds/`).
+Design : les couleurs et les polices du design system « Seconde Classe » (l'esprit cahier d'écolier), avec des composants [shadcn/ui](https://ui.shadcn.com) et Tailwind CSS.
 
 - **Chercher** : recherche sans accents ni majuscules, catégories, filtres (don ou vente, niveau, état, prix maximum), distance autour de sa ville, tri, pages, favoris, alertes.
 - **Page d'une annonce** : photo, prix ou « À donner », vendeur et ses avis, conseils de remise, contact, signalement, annonces de la même catégorie. Le lieu de remise n'est montré qu'aux membres connectés.
@@ -10,7 +10,16 @@ Design : la maquette et le design system « Seconde Classe » (polices, couleurs
 - **Compte** : inscription réservée aux adultes, connexion, ville, alertes avec leurs nouvelles annonces, avis reçus, suppression du compte (mot de passe redemandé).
 - **Établissements** : chacun choisit jusqu'à trois écoles, collèges ou lycées dans l'annuaire officiel de l'Éducation nationale. Une annonce peut s'adresser aux familles d'une école ; le filtre « Mes établissements » les retrouve. Chaque établissement a sa page, visible des membres connectés, avec un lien à partager (WhatsApp, partage du téléphone) et une affiche à imprimer avec QR code. Les visiteurs y voient une invitation à s'inscrire.
 
-Node.js 24.7 ou plus et PostgreSQL. Quatre dépendances : `express`, `pg`, `sharp` (photos) et `qrcode-generator` (affiches). Le site marche sans JavaScript ; `public/app.js` ne fait qu'améliorer.
+Node.js 24.7 ou plus et PostgreSQL. Serveur : `express`, `pg`, `sharp` (photos), `qrcode-generator` (affiches). Front : React, shadcn/ui (Radix), Tailwind CSS et les icônes Lucide, construits par Vite.
+
+## Comment le front est fait
+
+- `server.js` garde les routes, le SQL et la sécurité. Chaque page appelle `rendre(req, res, { vue, props })`.
+- `front/entree-serveur.tsx` rend la vue React en HTML (`renderToString`) et joint ses `props` en JSON. `front/entree-client.tsx` hydrate ensuite la page dans le navigateur.
+- **Le site marche sans JavaScript** : chaque action est un vrai formulaire ou un lien. JavaScript ajoute les fenêtres, l'aperçu en direct du dépôt, les filtres appliqués aussitôt, le partage et la copie.
+- **Le JSON d'hydratation est lisible par tout le monde.** Une route n'y met que ce que sa page montre (voir `pourCarte`, `pourMoi`) : jamais de ligne SQL brute, d'identifiant de membre, de coordonnées, ni le lieu de remise ou l'école d'une annonce pour un visiteur.
+- `front/vues/` : une vue par page. `front/composants/` : le cadre (en-tête, onglets du téléphone), la carte d'annonce, les champs. `front/components/ui/` : les composants shadcn, adaptés (zones tactiles de 44 px, texte de 16 px). `front/styles.css` : les couleurs du cahier en variables.
+- `commun.js` : les catégories, niveaux, prix et dates, partagés par le serveur et le front.
 
 ## Lancer en local
 
@@ -27,10 +36,10 @@ DATABASE_URL=postgres://postgres:dev@localhost/seconde_classe npm run migrer
 ```
 
 ```bash
-DATABASE_URL=postgres://postgres:dev@localhost/seconde_classe npm start
+DATABASE_URL=postgres://postgres:dev@localhost/seconde_classe npm run dev
 ```
 
-Puis ouvrir http://localhost:3000.
+Puis ouvrir http://localhost:3000. `npm run dev` reconstruit le front et relance le serveur à chaque modification ; `npm run build` puis `npm start` font la même chose une seule fois. `npm run types` vérifie les types du front.
 
 ## Base de données
 

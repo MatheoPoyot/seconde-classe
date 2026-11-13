@@ -1,0 +1,136 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Polices du design system Seconde Classe (licence OFL, dans ce dossier). */
+@font-face {
+  font-family: "Playwrite FR Moderne";
+  src: url("./polices/PlaywriteFRModerne.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./polices/AtkinsonHyperlegibleNext-latin.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+@custom-variant dark (&:is(.dark *));
+
+/* Les couleurs du cahier : papier, encre, crayon, tableau, surligneur, correction, réglure. */
+:root {
+  --radius: 0.5rem;
+  --background: #fbf8f0;
+  --foreground: #16213d;
+  --card: #ffffff;
+  --card-foreground: #16213d;
+  --popover: #ffffff;
+  --popover-foreground: #16213d;
+  --primary: #1f4b43;
+  --primary-foreground: #ffffff;
+  --secondary: #ffffff;
+  --secondary-foreground: #16213d;
+  --muted: #f1ede2;
+  --muted-foreground: #4e5870;
+  --accent: #f1ede2;
+  --accent-foreground: #16213d;
+  --destructive: #c2291f;
+  --border: #bfcde8;
+  --input: #6e7a94;
+  --ring: #1e3fae;
+  --surligneur: #ffd93b;
+  --bleu: #1e3fae;
+}
+
+@theme inline {
+  --font-sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;
+  --font-manuscrit: "Playwrite FR Moderne", "Segoe Script", cursive;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-surligneur: var(--surligneur);
+  --color-bleu: var(--bleu);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    line-height: 1.5;
+  }
+  a,
+  button,
+  summary,
+  label:has(input) {
+    cursor: pointer;
+  }
+  /* Focus clavier bien visible partout où un composant n'en dessine pas déjà un. */
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary {
+    list-style: none;
+  }
+}
+
+/* Page de cahier : lignes de réglure et marge rouge. */
+@utility papier-regle {
+  background-color: var(--card);
+  background-image:
+    linear-gradient(to right, transparent 2.75rem, color-mix(in oklab, var(--destructive) 45%, transparent) 2.75rem, color-mix(in oklab, var(--destructive) 45%, transparent) calc(2.75rem + 2px), transparent calc(2.75rem + 2px)),
+    repeating-linear-gradient(to bottom, transparent 0, transparent 31px, color-mix(in oklab, var(--border) 70%, transparent) 31px, color-mix(in oklab, var(--border) 70%, transparent) 32px);
+}
+
+/* Trait de surligneur derrière un mot. */
+@utility surligne {
+  background-image: linear-gradient(transparent 12%, var(--surligneur) 12%, var(--surligneur) 88%, transparent 88%);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+}

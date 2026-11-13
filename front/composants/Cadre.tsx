@@ -1,0 +1,111 @@
+import type { ReactNode } from 'react';
+import { CircleUser, Gift, MessageCircle, Search } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+import type { Moi } from '../types';
+
+export type Courant = 'chercher' | 'donner' | 'messages' | 'compte' | undefined;
+
+const libelleMessages = (n: number) => (n ? `Messages, ${n} non lu${n > 1 ? 's' : ''}` : 'Messages');
+
+function Pastille({ n, className }: { n: number; className?: string }) {
+  if (!n) return null;
+  return (
+    <span aria-hidden="true" className={cn('grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-xs font-bold text-white', className)}>
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}
+
+// En-tête (ordinateur), barre d'onglets en bas (téléphone), pied de page.
+export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Courant; children: ReactNode }) {
+  const nonLus = moi?.non_lus ?? 0;
+  const actif = (c: Courant) => (courant === c ? 'page' : undefined);
+  const lienEntete = 'inline-flex h-11 items-center gap-2 rounded-lg px-3 font-bold text-foreground transition-colors hover:bg-accent aria-[current=page]:text-primary aria-[current=page]:underline aria-[current=page]:decoration-surligneur aria-[current=page]:decoration-4 aria-[current=page]:underline-offset-8';
+  const onglets = [
+    { c: 'chercher' as const, href: '/', texte: 'Chercher', Icone: Search },
+    { c: 'donner' as const, href: '/donner', texte: 'Donner', Icone: Gift },
+    { c: 'messages' as const, href: '/messages', texte: 'Messages', Icone: MessageCircle },
+    { c: 'compte' as const, href: '/compte', texte: 'Compte', Icone: CircleUser },
+  ];
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <a href="#contenu" className="sr-only z-50 rounded-lg bg-card px-4 py-3 font-bold focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-[3px] focus:ring-ring/50">
+        Aller au contenu
+      </a>
+      <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 print:hidden">
+        <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-3 px-4 sm:px-6">
+          <a href="/" className="shrink-0 rounded-lg font-manuscrit text-xl text-primary sm:text-2xl">Seconde Classe</a>
+          {courant !== 'chercher' && (
+            <form action="/" method="get" role="search" className="relative ml-4 hidden max-w-sm flex-1 lg:block">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input type="search" name="q" maxLength={100} placeholder="Calculatrice, manuel de 5e…" aria-label="Rechercher une fourniture" className="pl-9" />
+            </form>
+          )}
+          <nav aria-label="Navigation principale" className="ml-auto hidden items-center gap-1 md:flex">
+            <a href="/" aria-current={actif('chercher')} className={lienEntete}><Search className="size-5" aria-hidden="true" />Chercher</a>
+            <a href="/messages" aria-current={actif('messages')} aria-label={libelleMessages(nonLus)} className={lienEntete}>
+              <MessageCircle className="size-5" aria-hidden="true" />Messages<Pastille n={nonLus} />
+            </a>
+            <a href="/compte" aria-current={actif('compte')} className={lienEntete}><CircleUser className="size-5" aria-hidden="true" />{moi ? moi.prenom : 'Se connecter'}</a>
+            <Button asChild className="ml-2">
+              <a href="/donner" aria-current={actif('donner')}><Gift aria-hidden="true" />Donner</a>
+            </Button>
+          </nav>
+        </div>
+      </header>
+
+      <main id="contenu" tabIndex={-1} className="flex-1 pb-24 outline-none md:pb-12 print:pb-0">{children}</main>
+
+      <footer className="mb-20 border-t bg-card md:mb-0 print:hidden">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-4 py-8 sm:px-6 md:flex-row md:items-center md:justify-between">
+          <div>
+            <p className="font-manuscrit text-lg text-primary">Seconde Classe</p>
+            <p className="text-muted-foreground">Vos fournitures méritent une seconde rentrée.</p>
+          </div>
+          <nav aria-label="Pied de page" className="flex flex-wrap gap-x-4 text-muted-foreground">
+            <a href="/" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Chercher</a>
+            <a href="/donner" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Donner</a>
+            <a href="/compte" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Mon compte</a>
+          </nav>
+        </div>
+      </footer>
+
+      <nav aria-label="Navigation principale" className="fixed inset-x-0 bottom-0 z-40 border-t bg-card pb-[env(safe-area-inset-bottom)] md:hidden print:hidden">
+        <ul className="grid grid-cols-4">
+          {onglets.map(({ c, href, texte, Icone }) => (
+            <li key={c}>
+              <a
+                href={href}
+                aria-current={actif(c)}
+                aria-label={c === 'messages' ? libelleMessages(nonLus) : undefined}
+                className="relative flex h-16 flex-col items-center justify-center gap-0.5 text-xs font-bold text-muted-foreground aria-[current=page]:text-primary"
+              >
+                <span className={cn('grid place-items-center rounded-full', c === 'donner' ? 'size-9 bg-primary text-primary-foreground' : 'size-9')}>
+                  <Icone className={c === 'donner' ? 'size-5' : 'size-6'} aria-hidden="true" />
+                </span>
+                {texte}
+                {c === 'messages' && <Pastille n={nonLus} className="absolute top-1.5 left-1/2 ml-1.5" />}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </div>
+  );
+}
+
+// Le titre manuscrit d'une page, avec une phrase d'introduction facultative.
+export function TitrePage({ children, intro, className }: { children: ReactNode; intro?: ReactNode; className?: string }) {
+  return (
+    <div className={cn('flex flex-col gap-2', className)}>
+      <h1 className="font-manuscrit text-2xl leading-snug text-primary sm:text-3xl">{children}</h1>
+      {intro && <p className="text-muted-foreground">{intro}</p>}
+    </div>
+  );
+}
+
+export function Page({ children, etroite = false, className }: { children: ReactNode; etroite?: boolean; className?: string }) {
+  return <div className={cn('mx-auto flex w-full flex-col gap-6 px-4 py-6 sm:px-6 md:py-10', etroite ? 'max-w-3xl' : 'max-w-6xl', className)}>{children}</div>;
+}

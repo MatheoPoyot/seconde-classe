@@ -19,8 +19,10 @@ sudo git clone git@github.com:MatheoPoyot/seconde-classe.git /srv/seconde-classe
 ```
 
 ```bash
-cd /srv/seconde-classe && sudo npm ci --omit=dev
+cd /srv/seconde-classe && sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
 ```
+
+`npm run build` construit le front dans `dist/` ; les outils de construction sont ensuite retirés.
 
 Le code appartient à root : l'utilisateur `seconde` peut le lire, jamais le modifier.
 
@@ -81,7 +83,7 @@ sudo -u postgres createdb essai_restauration && sudo -u postgres pg_restore -d e
 ## 7. Mettre à jour le site
 
 ```bash
-cd /srv/seconde-classe && sudo git pull && sudo npm ci --omit=dev
+cd /srv/seconde-classe && sudo git pull && sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
 ```
 
 Puis les migrations (étape 3) et `sudo systemctl restart seconde-classe`.
