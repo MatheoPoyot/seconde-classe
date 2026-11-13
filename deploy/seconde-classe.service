@@ -1,0 +1,49 @@
+# /etc/systemd/system/seconde-classe.service
+# Le site tourne sous l'utilisateur système « seconde », sans mot de passe de base (connexion peer par socket).
+# Un futur secret (e-mails…) ira dans un EnvironmentFile en 0600, jamais dans ce fichier lisible par tous.
+
+[Unit]
+Description=Seconde Classe, le site d'annonces de l'école
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=seconde
+Group=seconde
+WorkingDirectory=/srv/seconde-classe
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=DATABASE_URL=postgresql://seconde@/seconde_classe?host=/var/run/postgresql
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+
+# Durcissement : le service ne peut rien écrire sur le disque, ne voit ni les autres processus ni /home,
+# et ne peut pas gagner de privilèges.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=512M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

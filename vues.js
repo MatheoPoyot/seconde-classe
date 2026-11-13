@@ -110,11 +110,11 @@ const boutonFavori = (a, retour) => html`<form method="post" action="/annonces/$
   <button class="favori" type="submit" aria-pressed="${a.favori ? 'true' : 'false'}" aria-label="${(a.favori ? 'Retirer des favoris : ' : 'Ajouter aux favoris : ') + a.titre}">${icone('coeur')}</button>
 </form>`;
 
-const urlPhoto = (a) => `/annonces/${a.id}/photo?v=${a.photo_v}`;
+const urlPhoto = (a, taille) => `/annonces/${a.id}/photo?v=${a.photo_v}${taille ? `&taille=${taille}` : ''}`;
 
 export const carte = (a, moi, retour) => html`<div class="bloc-carte" id="a-${a.id}">
   <a class="sc-carte" href="/annonces/${a.id}">
-    ${a.photo_v ? html`<img class="sc-carte-photo" src="${urlPhoto(a)}" alt="" loading="lazy">` : html`<div class="sc-carte-photo sc-carte-vide"></div>`}
+    ${a.photo_v ? html`<img class="sc-carte-photo" src="${urlPhoto(a, 'mini')}" alt="" loading="lazy">` : html`<div class="sc-carte-photo sc-carte-vide"></div>`}
     <div class="sc-carte-corps">
       <h3 class="corps sc-carte-titre">${a.titre}</h3>
       ${prix(a.mode, a.prix)}
@@ -324,7 +324,8 @@ export const annonce = ({ a, moi, similaires, info }) => {
         <h2 class="sous-titre">Description</h2>
         <p class="corps texte-libre">${a.description}</p>
         <h2 class="sous-titre">Remise</h2>
-        <p class="corps texte-libre">${a.remise}</p>
+        ${moi ? html`<p class="corps texte-libre">${a.remise}</p>`
+          : html`<p class="corps"><a class="lien-texte" href="/compte?suite=${encodeURIComponent('/annonces/' + a.id)}">Connectez-vous</a> pour voir le lieu de remise.</p>`}
       </div>
       <aside class="lateral pile">
         <div class="panneau pile-serree">
@@ -335,7 +336,7 @@ export const annonce = ({ a, moi, similaires, info }) => {
           <h2 class="corps gras">Pour une remise en toute sécurité</h2>
           <ul class="legende discret pile-serree">
             <li>Retrouvez-vous dans un lieu public, comme la sortie de l’école.</li>
-            <li>Si vous êtes mineur, venez avec un adulte.</li>
+            <li>Ne donnez ni votre adresse ni votre numéro de téléphone.</li>
             <li>Ne payez jamais à l’avance.</li>
           </ul>
         </div>
@@ -368,7 +369,7 @@ export const donner = ({ f, erreurs, nbMes, photoPerdue }) => {
   return html`<div class="page page-etroite">
     <h1 class="titre">Donner ou revendre</h1>
     ${ongletsDonner('deposer', nbMes, f.id)}
-    ${Object.keys(erreurs).length > 0 && message('Votre annonce n’est pas encore en ligne. Corrigez les champs signalés.', 'erreur')}
+    ${Object.keys(erreurs).length > 0 && message(erreurs.general ?? 'Votre annonce n’est pas encore en ligne. Corrigez les champs signalés.', 'erreur')}
     <form class="pile-large formulaire" method="post" action="/donner" enctype="multipart/form-data">
       ${f.id && html`<input type="hidden" name="id" value="${f.id}">`}
       <div class="pile-serree">
@@ -496,6 +497,10 @@ export const connexion = ({ inscription, v = {}, erreurs = {}, suite }) => html`
     ${inscription && champ({ label: 'Prénom', name: 'prenom', autocomplete: 'given-name', maxlength: 40, aide: 'Seul votre prénom est montré aux autres.', value: v.prenom, erreur: erreurs.prenom })}
     ${champ({ label: 'Adresse e-mail', name: 'email', type: 'email', autocomplete: 'email', maxlength: 200, value: v.email, erreur: erreurs.email })}
     ${champ({ label: 'Mot de passe', name: 'mdp', type: 'password', autocomplete: inscription ? 'new-password' : 'current-password', aide: inscription && 'Au moins 8 caractères.', erreur: erreurs.mdp })}
+    ${inscription && html`<div class="pile-serree">
+      <label class="corps coche"><input type="checkbox" name="majeur" value="oui"${coche(v.majeur)}>J’ai 18 ans ou plus</label>
+      ${erreurSimple(erreurs.majeur)}
+    </div>`}
     <button class="${btn('principal')}" type="submit">${inscription ? 'Créer mon compte' : 'Se connecter'}</button>
     <a class="corps lien" href="/compte?${new URLSearchParams({ ...(inscription ? {} : { inscription: '1' }), suite })}">${inscription ? 'J’ai déjà un compte' : 'Créer un compte'}</a>
   </form>
@@ -536,10 +541,11 @@ export const compte = ({ v, erreurs, alertes, avis, info }) => html`<div class="
           </li>`)}
         </ul>`}
       </section>
-      <details class="pile-serree">
+      <details class="pile-serree"${erreurs.mdpSuppression ? new Brut(' open') : ''}>
         <summary class="corps lien">Supprimer mon compte</summary>
         <form class="pile-serree" method="post" action="/compte/supprimer">
           <p class="corps">Vos annonces, messages et avis seront effacés. Vous ne pourrez pas les récupérer.</p>
+          ${champ({ label: 'Votre mot de passe', name: 'mdp', id: 'c-mdp-suppression', type: 'password', autocomplete: 'current-password', erreur: erreurs.mdpSuppression })}
           <div class="rangee"><button class="${btn('danger')}" type="submit">Supprimer mon compte</button></div>
         </form>
       </details>

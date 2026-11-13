@@ -1,4 +1,4 @@
--- Rejoué à chaque démarrage : ne crée que ce qui manque.
+-- Schéma de départ (v0.1). Les changements suivants vont dans de nouveaux fichiers numérotés.
 
 CREATE TABLE IF NOT EXISTS utilisateurs (
   id serial PRIMARY KEY,

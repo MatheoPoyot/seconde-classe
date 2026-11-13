@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import pg from 'pg';
+import sharp from 'sharp';
 import { prix } from '../vues.js';
 
 test('prix : « À donner », montant à la française, jamais un faux don', () => {
@@ -18,27 +19,40 @@ if (!url) {
   assert.match(new URL(url).pathname, /_test$/, 'TEST_DATABASE_URL doit viser une base dont le nom finit par _test : elle est vidée');
   const c = new pg.Client(url);
   await c.connect();
-  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
+  await c.query('DROP SCHEMA IF EXISTS migrations CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public');
   await c.end();
   process.env.DATABASE_URL = url;
-  const { app, db } = await import('../server.js');
+  const { app, db, reseau } = await import('../server.js');
+  const { migrer } = await import('../migrer.js');
+  await migrer(db);
   const serveur = app.listen(0, '127.0.0.1');
   await new Promise((ok) => serveur.once('listening', ok));
+  const adresse = `http://127.0.0.1:${serveur.address().port}`;
   after(() => { serveur.close(); return db.end(); });
 
   const visiteur = () => {
     let cookie = '';
     return async (chemin, corps, entetes = {}) => {
-      const r = await fetch(`http://127.0.0.1:${serveur.address().port}${chemin}`, {
-        method: corps ? 'POST' : 'GET', body: corps, headers: { cookie, ...entetes }, redirect: 'manual',
-      });
+      const r = await fetch(adresse + chemin, { method: corps ? 'POST' : 'GET', body: corps, headers: { cookie, ...entetes }, redirect: 'manual' });
       cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie;
       return { statut: r.status, lieu: r.headers.get('location'), type: r.headers.get('content-type'), page: await r.text() };
     };
   };
   const form = (o) => new URLSearchParams(o);
+  const inscrire = (qui, prenom, email, mdp) => qui('/compte/inscription', form({ prenom, email, mdp, majeur: 'oui' }));
   const compter = async (table) => (await db.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
-  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const octets = async (chemin) => Buffer.from(await (await fetch(adresse + chemin)).arrayBuffer());
+
+  test('migrations : rejouées sans effet', async () => {
+    await migrer(db);
+    assert.equal(await compter('migrations.jouees'), 2);
+  });
+
+  test('une adresse IPv6 compte pour tout son /64', () => {
+    assert.equal(reseau('2001:db8:1:2:3:4:5:6'), reseau('2001:db8:1:2::9'));
+    assert.notEqual(reseau('2001:db8:1:2::1'), reseau('2001:db8:1:3::1'));
+    assert.equal(reseau('203.0.113.7'), '203.0.113.7');
+  });
 
   test('parcours complet', async () => {
     const ines = visiteur(), noe = visiteur(), lou = visiteur(), anonyme = visiteur();
@@ -46,29 +60,37 @@ if (!url) {
     assert.equal(r.statut, 200);
     assert.match(r.page, /Une seconde rentrée/);
     assert.match(r.page, /0 annonce</);
+    assert.match((await anonyme('/sante')).page, /^ok$/);
 
-    // comptes
-    r = await ines('/compte/inscription', form({ prenom: 'Inès', email: 'ines@exemple.fr', mdp: 'motdepasse1', suite: '/' }));
+    // comptes : adultes seulement
+    r = await anonyme('/compte/inscription', form({ prenom: 'Lina', email: 'lina@exemple.fr', mdp: 'motdepasse4' }));
+    assert.equal(r.statut, 400);
+    assert.match(r.page, /Seuls les adultes/);
+    r = await inscrire(ines, 'Inès', 'ines@exemple.fr', 'motdepasse1');
     assert.equal(r.lieu, '/compte?info=bienvenue');
     r = await ines('/compte/profil', form({ prenom: 'Inès', ville: 'Nantes' }));
     assert.equal(r.lieu, '/compte?info=profil');
-    r = await anonyme('/compte/inscription', form({ prenom: 'Bis', email: 'INES@exemple.fr', mdp: 'motdepasse1' }));
+    r = await inscrire(anonyme, 'Bis', 'INES@exemple.fr', 'motdepasse1');
     assert.equal(r.statut, 400);
     assert.match(r.page, /Un compte existe déjà/);
-    await noe('/compte/inscription', form({ prenom: 'Noé', email: 'noe@exemple.fr', mdp: 'motdepasse2' }));
-    await lou('/compte/inscription', form({ prenom: 'Lou', email: 'lou@exemple.fr', mdp: 'motdepasse3' }));
+    await inscrire(noe, 'Noé', 'noe@exemple.fr', 'motdepasse2');
+    await inscrire(lou, 'Lou', 'lou@exemple.fr', 'motdepasse3');
+    assert.match((await db.query(`SELECT mdp FROM utilisateurs WHERE email = 'noe@exemple.fr'`)).rows[0].mdp, /^argon2id\$/);
 
-    // déposer : refusé puis accepté
+    // déposer : refusé puis accepté, avec une photo pleine de métadonnées
     r = await anonyme('/donner');
     assert.equal(r.lieu, '/compte?suite=%2Fdonner');
     r = await ines('/donner', form({ titre: 'abc' }));
     assert.equal(r.statut, 400);
     assert.match(r.page, /Choisissez de donner ou de revendre/);
     assert.match(r.page, /au moins 5 caractères/);
+    const photo = await sharp({ create: { width: 2000, height: 1500, channels: 3, background: '#1e3fae' } })
+      .jpeg().withExif({ IFD0: { Copyright: 'GPS 47.2382 -1.5603' } }).toBuffer();
+    assert.ok((await sharp(photo).metadata()).exif, 'la photo de test doit avoir des métadonnées');
     const vente = new FormData();
-    for (const [k, v] of Object.entries({ mode: 'vente', prix: '12', titre: 'Calculatrice collège', categorie: 'calculatrices', niveau: 'Collège',
-      etat: 'Très bon état', description: 'Avec <b>couvercle</b>.', ville: 'Nantes', remise: 'Sortie du collège' })) vente.append(k, v);
-    vente.append('photo', new Blob([PNG], { type: 'image/png' }), 'photo.png');
+    for (const [k, val] of Object.entries({ mode: 'vente', prix: '12', titre: 'Calculatrice collège', categorie: 'calculatrices', niveau: 'Collège',
+      etat: 'Très bon état', description: 'Avec <b>couvercle</b>.', ville: 'Nantes', remise: 'Sortie du collège' })) vente.append(k, val);
+    vente.append('photo', new Blob([photo], { type: 'image/jpeg' }), 'photo.jpg');
     r = await ines('/donner', vente);
     assert.equal(r.lieu, '/donner/mes?info=publiee');
     r = await ines('/donner', form({ mode: 'don', prix: '99', titre: 'Manuel de maths de 5e', categorie: 'livres', niveau: '5e',
@@ -78,15 +100,16 @@ if (!url) {
     const calc = ids['Calculatrice collège'].id, manuel = ids['Manuel de maths de 5e'].id;
     assert.equal(ids['Manuel de maths de 5e'].prix, null, 'un don n’a jamais de prix');
 
-    // la photo
-    r = await anonyme(`/annonces/${calc}/photo`);
-    assert.equal(r.statut, 200);
-    assert.equal(r.type, 'image/png');
+    // la photo ressort réduite, sans métadonnées, et en miniature pour les cartes
+    const grande = await sharp(await octets(`/annonces/${calc}/photo`)).metadata();
+    assert.equal(grande.width, 1600);
+    assert.equal(grande.exif, undefined);
+    assert.equal((await sharp(await octets(`/annonces/${calc}/photo?taille=mini`)).metadata()).width, 480);
+    assert.ok(!(await octets(`/annonces/${calc}/photo`)).includes('47.2382'));
     assert.equal((await anonyme(`/annonces/${manuel}/photo`)).statut, 404);
     const faux = new FormData();
     faux.append('photo', new Blob(['<svg onload=alert(1)>'], { type: 'image/png' }), 'x.png');
-    r = await ines('/donner', faux);
-    assert.match(r.page, /JPEG, PNG ou WebP/);
+    assert.match((await ines('/donner', faux)).page, /JPEG, PNG ou WebP/);
 
     // chercher
     const trouve = async (chemin, oui, non) => {
@@ -103,6 +126,10 @@ if (!url) {
     r = await anonyme(`/annonces/${calc}`);
     assert.match(r.page, /Avec &lt;b&gt;couvercle&lt;\/b&gt;\./);
     assert.match(r.page, /Pas encore d’avis/);
+    // le lieu de remise n'est montré qu'aux membres connectés
+    assert.doesNotMatch(r.page, /Sortie du collège/);
+    assert.match(r.page, /pour voir le lieu de remise/);
+    assert.match((await noe(`/annonces/${calc}`)).page, /Sortie du collège/);
 
     // favoris
     r = await noe(`/annonces/${calc}/favori`, form({ retour: '/?q=calc' }));
@@ -113,6 +140,7 @@ if (!url) {
     assert.match(r.page, /Mes favoris \(1\)/);
     assert.match(r.page, /Calculatrice collège/);
     assert.doesNotMatch(r.page, /Manuel de maths/);
+    assert.equal(r.statut, 200);
     r = await anonyme('/?favoris=1');
     assert.match(r.lieu, /^\/compte\?suite=/);
     r = await noe(`/annonces/${calc}/favori`, form({ retour: '//ailleurs.fr' }));
@@ -123,11 +151,16 @@ if (!url) {
     assert.match(r.lieu, /^\/messages\/\d+#fin$/);
     const conv = r.lieu.match(/\d+/)[0];
     assert.match((await ines('/')).page, /Messages, 1 non lu/);
-    assert.match((await ines(`/messages/${conv}`)).page, /toujours disponible/);
+    r = await ines(`/messages/${conv}`);
+    assert.match(r.page, /toujours disponible/);
     assert.doesNotMatch((await ines('/')).page, /non lu/);
     assert.equal((await lou(`/messages/${conv}`)).statut, 404);
     assert.equal((await lou(`/messages/${conv}`, form({ texte: 'intrus' }))).statut, 404);
     assert.match((await noe(`/annonces/${calc}`)).page, /Voir la conversation avec Inès/);
+    // l'octet nul ne fait plus planter PostgreSQL
+    r = await noe(`/messages/${conv}`, form({ texte: 'Je passe\u0000 jeudi' }));
+    assert.equal(r.statut, 303);
+    assert.equal((await db.query('SELECT texte FROM messages ORDER BY id DESC LIMIT 1')).rows[0].texte, 'Je passe jeudi');
 
     // un avis seulement après un vrai échange
     await noe(`/messages/${conv}/avis`, form({ note: '1', texte: 'Trop tôt' }));
@@ -159,17 +192,37 @@ if (!url) {
     await ines(`/annonces/${calc}/statut`, form({ statut: 'terminee' }));
     assert.doesNotMatch((await anonyme('/')).page, /Calculatrice collège/);
 
-    // sécurité
+    // envois venus d'un autre site, envois trop lourds
     r = await ines(`/annonces/${manuel}/supprimer`, form({}), { 'sec-fetch-site': 'cross-site' });
     assert.equal(r.statut, 403);
+    r = await ines(`/annonces/${manuel}/supprimer`, form({}), { origin: 'https://ailleurs.fr' });
+    assert.equal(r.statut, 403);
+    assert.equal(await compter('annonces'), 3);
+    r = await noe(`/messages/${conv}`, form({ texte: 'x'.repeat(70_000) }));
+    assert.equal(r.statut, 413);
+    r = await ines(`/annonces/${manuel}/favori`, form({ retour: '/' }), { origin: adresse });
+    assert.equal(r.statut, 303, 'le site lui-même reste accepté');
+
+    // connexion
     r = await anonyme('/compte/connexion', form({ email: 'ines@exemple.fr', mdp: 'mauvais' }));
     assert.equal(r.statut, 401);
     r = await anonyme('/compte/connexion', form({ email: 'INES@exemple.fr', mdp: 'motdepasse1', suite: '//ailleurs.fr' }));
     assert.equal(r.lieu, '/');
     assert.equal((await anonyme('/annonces/abc')).statut, 404);
+    // une réussite sur son propre compte ne remet pas à zéro les essais sur celui de Noé
+    for (let i = 0; i < 9; i++) await visiteur()('/compte/connexion', form({ email: 'noe@exemple.fr', mdp: 'essai' + i }));
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'lou@exemple.fr', mdp: 'motdepasse3' }))).statut, 303);
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'noe@exemple.fr', mdp: 'essai9' }))).statut, 401);
+    r = await visiteur()('/compte/connexion', form({ email: 'noe@exemple.fr', mdp: 'motdepasse2' }));
+    assert.equal(r.statut, 429, 'compte bloqué un quart d’heure, même avec le bon mot de passe');
 
-    // supprimer son compte efface ses annonces et ses conversations
-    await ines('/compte/supprimer', form({}));
+    // supprimer son compte : mot de passe exigé, puis annonces et conversations effacées
+    r = await ines('/compte/supprimer', form({ mdp: 'mauvais' }));
+    assert.equal(r.statut, 400);
+    assert.match(r.page, /Mot de passe incorrect/);
+    assert.equal(await compter('annonces'), 3);
+    r = await ines('/compte/supprimer', form({ mdp: 'motdepasse1' }));
+    assert.equal(r.lieu, '/?info=compte-supprime');
     assert.equal(await compter('annonces'), 0);
     assert.equal(await compter('conversations'), 0);
   });

@@ -3,13 +3,17 @@
   "private": true,
   "description": "Le site d'annonces de l'école : donner ou revendre ses fournitures.",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=24.7"
+  },
   "scripts": {
     "start": "node server.js",
+    "migrer": "node migrer.js",
     "test": "node --test"
   },
   "dependencies": {
     "express": "5.1.0",
-    "pg": "8.16.3"
+    "pg": "8.16.3",
+    "sharp": "0.35.5"
   }
 }
