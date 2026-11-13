@@ -61,7 +61,7 @@ if (!url) {
     return async (chemin, corps, entetes = {}) => {
       const r = await fetch(adresse + chemin, { method: corps ? 'POST' : 'GET', body: corps, headers: { cookie, ...entetes }, redirect: 'manual' });
       cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie;
-      return { statut: r.status, lieu: r.headers.get('location'), type: r.headers.get('content-type'), page: await r.text() };
+      return { statut: r.status, lieu: r.headers.get('location'), type: r.headers.get('content-type'), page: await r.text(), cookie };
     };
   };
   const form = (o) => new URLSearchParams(o);
@@ -442,10 +442,28 @@ if (!url) {
     assert.deepEqual(ops, ['annonce', 'avis', 'inscription', 'message', 'signalement']);
     await db.query(`INSERT INTO journal_identification (operation, ip, cree_le) VALUES ('vieux', '203.0.113.7', now() - interval '13 months')`);
     await db.query(`UPDATE comptes_clos SET clos_le = now() - interval '13 months'`);
+    await db.query(`UPDATE signalements SET traite_le = now() - interval '13 months' WHERE annonce_id = $1`, [flute]);
     const { purger } = await import('../server.js');
     await purger();
     assert.equal(await compterOu('journal_identification', `operation = 'vieux'`), 0);
     assert.equal(await compter('comptes_clos'), 0);
+    assert.equal(await compterOu('signalements', 'annonce_id = $1', [flute]), 0, 'signalements traités depuis plus d’un an');
     assert.ok(await compter('journal_identification') > 0, 'les entrées récentes restent');
+
+    // pages légales, et export des données (RGPD)
+    for (const [chemin, titre] of [['/mentions-legales', 'Mentions légales'], ['/conditions', 'Objets et contenus interdits'], ['/confidentialite', 'Vos droits']]) {
+      r = await anonyme(chemin);
+      assert.equal(r.statut, 200, chemin);
+      assert.match(r.page, new RegExp(titre));
+    }
+    const exp = await fetch(`${adresse}/compte/export`, { headers: { cookie: (await eva('/compte')).cookie } });
+    assert.match(exp.headers.get('content-disposition'), /attachment; filename="seconde-classe-mes-donnees.json"/);
+    const json = await exp.json();
+    assert.equal(json.compte.email, 'eva@exemple.fr');
+    assert.deepEqual(json.annonces.map((a) => a.titre).sort(), ['Boîte de peinture', 'Flûte à bec']);
+    assert.ok(json.conversations[0].messages.some((m) => !m.de_moi && m.texte === 'Toujours libre ?'));
+    assert.ok(json.journal_identification.some((j) => j.operation === 'inscription' && j.ip));
+    assert.doesNotMatch(JSON.stringify(json), /max@exemple\.fr|modo@exemple\.fr/, 'jamais l’adresse des autres');
+    assert.equal((await anonyme('/compte/export')).statut, 303);
   });
 }

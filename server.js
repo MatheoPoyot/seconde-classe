@@ -382,6 +382,7 @@ const tracer = (req, operation, objet, utilisateur = req.moi?.id) => db.query(
 export async function purger() {
   await db.query(`DELETE FROM journal_identification WHERE cree_le < now() - interval '1 year'`);
   await db.query(`DELETE FROM comptes_clos WHERE clos_le < now() - interval '1 year'`);
+  await db.query(`DELETE FROM signalements WHERE traite_le < now() - interval '1 year'`);
   await db.query('DELETE FROM sessions WHERE expire_le < now()');
 }
 
@@ -1024,6 +1025,43 @@ function anonymiser(id) {
       moderateur = false, supprime_le = now() WHERE id = $1`, [id]);
   });
 }
+
+// Droit d'accès et de portabilité (RGPD) : tout ce que le site garde sur soi, en JSON.
+app.get('/compte/export', connecte, async (req, res) => {
+  const id = req.moi.id;
+  const donnees = {
+    exporte_le: new Date(),
+    compte: await un('SELECT prenom, email, ville, cree_le, majeur_declare_le FROM utilisateurs WHERE id = $1', [id]),
+    etablissements: await q(`SELECT e.uai, e.nom, e.commune FROM membres_etablissements m JOIN etablissements e USING (uai)
+      WHERE m.utilisateur_id = $1`, [id]),
+    annonces: (await q(`SELECT id, titre, mode, prix, categorie, niveau, etat, description, ville, remise, statut, uai, cree_le, masquee_le,
+        extract(epoch FROM photo_maj)::bigint AS photo_v FROM annonces WHERE vendeur_id = $1 ORDER BY id`, [id]))
+      .map(({ photo_v, ...a }) => ({ ...a, photo: photo_v ? origine(req) + urlPhoto({ id: a.id, photo_v }) : null })),
+    favoris: await q('SELECT a.id, a.titre FROM favoris f JOIN annonces a ON a.id = f.annonce_id WHERE f.utilisateur_id = $1', [id]),
+    alertes: await q('SELECT texte, recherche FROM alertes WHERE utilisateur_id = $1 ORDER BY id', [id]),
+    conversations: await q(`SELECT coalesce(a.titre, c.titre_annonce) AS annonce, o.prenom AS avec,
+        json_agg(json_build_object('de_moi', m.auteur_id = $1, 'texte', m.texte, 'date', m.cree_le) ORDER BY m.id) AS messages
+      FROM conversations c LEFT JOIN annonces a ON a.id = c.annonce_id
+        JOIN utilisateurs o ON o.id = CASE WHEN c.acheteur_id = $1 THEN c.vendeur_id ELSE c.acheteur_id END
+        JOIN messages m ON m.conversation_id = c.id
+      WHERE $1 IN (c.acheteur_id, c.vendeur_id) GROUP BY c.id, a.titre, o.prenom ORDER BY c.id`, [id]),
+    avis_donnes: await q('SELECT note, texte, cree_le FROM avis WHERE auteur_id = $1 ORDER BY id', [id]),
+    avis_recus: await q('SELECT note, texte, cree_le FROM avis WHERE cible_id = $1 ORDER BY id', [id]),
+    blocages: await q('SELECT u.prenom, b.cree_le FROM blocages b JOIN utilisateurs u ON u.id = b.bloque_id WHERE b.bloqueur_id = $1', [id]),
+    signalements_faits: await q('SELECT type, motif, texte, cree_le, traite_le FROM signalements WHERE auteur_id = $1 ORDER BY id', [id]),
+    decisions_de_moderation: await q('SELECT action, motif, explication, titre, cree_le FROM decisions WHERE cible_id = $1 ORDER BY id', [id]),
+    journal_identification: await q('SELECT operation, objet, host(ip) AS ip, port, cree_le FROM journal_identification WHERE utilisateur_id = $1 ORDER BY id', [id]),
+  };
+  res.attachment('seconde-classe-mes-donnees.json').type('json').send(JSON.stringify(donnees, null, 2));
+});
+
+// ——— Pages légales ———
+
+const LEGAL = { 'mentions-legales': 'Mentions légales', conditions: 'Conditions d’utilisation', confidentialite: 'Politique de confidentialité' };
+app.get(['/mentions-legales', '/conditions', '/confidentialite'], (req, res) => {
+  const page = req.path.slice(1);
+  rendre(req, res, { titre: LEGAL[page], vue: 'legal', props: { page, contact: CONTACT } });
+});
 
 // ——— Modération ———
 

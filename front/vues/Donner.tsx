@@ -155,7 +155,8 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
               <Selecteur label="Niveau" name="niveau" defaultValue={f.niveau} erreur={erreurs.niveau} options={[['', 'Choisir'], ...NIVEAUX.map((n) => [n, n] as const)]} />
               <Selecteur label="État" name="etat" defaultValue={f.etat} erreur={erreurs.etat} options={[['', 'Choisir'], ...ETATS.map((e) => [e, e] as const)]} />
             </div>
-            <Champ label="Description" name="description" multiligne rows={5} maxLength={2000} aide="État, quantité, ce qui est inclus." defaultValue={f.description} erreur={erreurs.description} />
+            <Champ label="Description" name="description" multiligne rows={5} maxLength={2000} defaultValue={f.description} erreur={erreurs.description}
+              aide={<>État, quantité, ce qui est inclus. Pas de coordonnées, et rien de ce que les <a href="/conditions#objets-interdits" className="font-bold text-bleu underline-offset-4 hover:underline">conditions d’utilisation</a> interdisent.</>} />
           </Etape>
 
           <Etape n={3} titre="La photo">

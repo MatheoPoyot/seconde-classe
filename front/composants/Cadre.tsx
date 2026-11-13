@@ -73,6 +73,9 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
             <a href="/" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Chercher</a>
             <a href="/donner" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Donner</a>
             <a href="/compte" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Mon compte</a>
+            <a href="/conditions" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Conditions d’utilisation</a>
+            <a href="/confidentialite" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Confidentialité</a>
+            <a href="/mentions-legales" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Mentions légales</a>
           </nav>
         </div>
       </footer>
