@@ -436,5 +436,16 @@ if (!url) {
     assert.equal((await anonyme(`/annonces/${flute}`)).statut, 200);
     assert.deepEqual((await db.query('SELECT action FROM decisions ORDER BY id')).rows.map((d) => d.action), ['masquer', 'suspendre', 'retablir_annonce']);
     assert.doesNotMatch((await mod('/moderation')).page, /Flûte à bec|Insistant\./, 'les deux dossiers sont traités');
+
+    // journal d'identification : chaque publication garde son adresse et son port, un an au plus
+    const ops = (await db.query(`SELECT DISTINCT operation FROM journal_identification WHERE ip IS NOT NULL AND port IS NOT NULL`)).rows.map((o) => o.operation).sort();
+    assert.deepEqual(ops, ['annonce', 'avis', 'inscription', 'message', 'signalement']);
+    await db.query(`INSERT INTO journal_identification (operation, ip, cree_le) VALUES ('vieux', '203.0.113.7', now() - interval '13 months')`);
+    await db.query(`UPDATE comptes_clos SET clos_le = now() - interval '13 months'`);
+    const { purger } = await import('../server.js');
+    await purger();
+    assert.equal(await compterOu('journal_identification', `operation = 'vieux'`), 0);
+    assert.equal(await compter('comptes_clos'), 0);
+    assert.ok(await compter('journal_identification') > 0, 'les entrées récentes restent');
   });
 }

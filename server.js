@@ -374,9 +374,16 @@ const pourMoi = (moi) => moi && {
 };
 
 // Journal d'identification (LCEN) : qui publie quoi, depuis quelle adresse et quel port (Nginx transmet le port d'origine).
-const tracer = (req, operation, objet) => db.query(
+const tracer = (req, operation, objet, utilisateur = req.moi?.id) => db.query(
   'INSERT INTO journal_identification (utilisateur_id, operation, objet, ip, port) VALUES ($1, $2, $3, $4, $5)',
-  [req.moi?.id ?? null, operation, objet, req.ip ?? null, Number(req.get('x-port-source')) || req.socket.remotePort || null]);
+  [utilisateur ?? null, operation, objet, req.ip ?? null, Number(req.get('x-port-source')) || req.socket.remotePort || null]);
+
+// Effacé au bout d'un an (LCEN) : le journal d'identification et ce que gardent les comptes clos. Et les sessions expirées.
+export async function purger() {
+  await db.query(`DELETE FROM journal_identification WHERE cree_le < now() - interval '1 year'`);
+  await db.query(`DELETE FROM comptes_clos WHERE clos_le < now() - interval '1 year'`);
+  await db.query('DELETE FROM sessions WHERE expire_le < now()');
+}
 
 // L'adresse où contester une décision ou exercer ses droits (pages légales, motifs de modération).
 const CONTACT = process.env.CONTACT_EMAIL || null;
@@ -647,11 +654,13 @@ app.post('/donner', connecte, async (req, res) => {
         photo = coalesce($14, photo), photo_mini = CASE WHEN $14::bytea IS NULL THEN photo_mini ELSE $15 END,
         photo_type = coalesce($16, photo_type), photo_maj = CASE WHEN $14::bytea IS NULL THEN photo_maj ELSE now() END, uai = $17
       WHERE id = $18 AND vendeur_id = $1`, [...valeurs, f.id]);
+    await tracer(req, 'modification', `annonce:${f.id}`);
   } else {
-    await db.query(`INSERT INTO annonces (vendeur_id, titre, mode, prix, categorie, niveau, etat, description, ville, lat, lon, remise,
+    const { id } = await un(`INSERT INTO annonces (vendeur_id, titre, mode, prix, categorie, niveau, etat, description, ville, lat, lon, remise,
         recherche, photo, photo_mini, photo_type, photo_maj, uai)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-        CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END, $17)`, valeurs);
+        CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END, $17) RETURNING id`, valeurs);
+    await tracer(req, 'annonce', `annonce:${id}`);
     noter('annonce', req.moi.id);
   }
   res.redirect(303, `/donner/mes?info=${f.id ? 'modifiee' : 'publiee'}`);
@@ -766,13 +775,14 @@ app.post('/messages/:id/signaler', connecte, async (req, res) => {
 app.post('/messages/:id/avis', connecte, async (req, res) => {
   const note = Number(req.form.get('note'));
   if ([1, 2, 3, 4, 5].includes(note)) {
-    await db.query(`INSERT INTO avis (conversation_id, auteur_id, cible_id, note, texte)
+    const avis = await un(`INSERT INTO avis (conversation_id, auteur_id, cible_id, note, texte)
       SELECT c.id, $2, CASE WHEN c.acheteur_id = $2 THEN c.vendeur_id ELSE c.acheteur_id END, $3, $4
       FROM conversations c WHERE c.id = $1 AND $2 IN (c.acheteur_id, c.vendeur_id)
         AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.auteur_id = $2)
         AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.auteur_id <> $2)
-      ON CONFLICT (conversation_id, auteur_id) DO UPDATE SET note = excluded.note, texte = excluded.texte, cree_le = now()`,
-    [req.params.id, req.moi.id, note, champ(req, 'texte', 500)]);
+      ON CONFLICT (conversation_id, auteur_id) DO UPDATE SET note = excluded.note, texte = excluded.texte, cree_le = now()
+      RETURNING id`, [req.params.id, req.moi.id, note, champ(req, 'texte', 500)]);
+    if (avis) await tracer(req, 'avis', `avis:${avis.id}`);
   }
   res.redirect(303, `/messages/${req.params.id}?info=avis`);
 });
@@ -918,6 +928,7 @@ app.post('/compte/inscription', async (req, res) => {
     if (!u) erreurs.email = 'Un compte existe déjà avec cette adresse. Connectez-vous.';
   }
   if (!u) return pageConnexion(req, res, { inscription: true, v: valeurs, erreurs, suite, statut: 400 });
+  await tracer(req, 'inscription', `compte:${u.id}`, u.id);
   await ouvrirSession(req, res, u.id);
   res.redirect(303, suite === '/' ? '/compte?info=bienvenue' : suite);
 });
@@ -1113,6 +1124,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const serveur = app.listen(port, '127.0.0.1', () => console.log(`Seconde Classe : http://localhost:${port}`));
   serveur.headersTimeout = 15_000;
   serveur.requestTimeout = 60_000;
+  // une fois au démarrage, puis chaque jour
+  const purge = () => purger().catch((e) => console.error('Purge :', e));
+  purge();
+  setInterval(purge, 24 * 60 * MINUTE).unref();
   // Arrêt propre (redémarrage, mise à jour) : on finit les requêtes en cours, puis on ferme la base.
   process.on('SIGTERM', () => {
     serveur.close(() => db.end().then(() => process.exit(0)));
