@@ -316,7 +316,7 @@ if (!url) {
     // ni dans la page ni dans ses données d'hydratation : l'école d'une annonce reste entre membres
     r = await anonyme(`/annonces/${annonce}`);
     assert.doesNotMatch(r.page, /Pour les familles|0440022K|Jules Verne|Devant le lycée/);
-    assert.match(r.page, /<script type="application\/json" id="donnees">/);
+    assert.match(r.page, /<script type="application\/json" id="hydratation">/);
 
     // la page de l'établissement : invitation pour les visiteurs, annonces et partage pour les membres
     r = await anonyme('/etablissements/0440022K');

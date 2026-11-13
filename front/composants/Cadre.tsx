@@ -53,7 +53,10 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
                 <ShieldCheck className="size-5" aria-hidden="true" /><span className="hidden lg:inline">Modération</span><Pastille n={moi.a_moderer ?? 0} />
               </a>
             )}
-            <a href="/compte" aria-current={actif('compte')} className={lienEntete}><CircleUser className="size-5" aria-hidden="true" />{moi ? moi.prenom : 'Se connecter'}</a>
+            {/* entre 768 et 1024 px, l'icône seule : le prénom ferait déborder l'en-tête */}
+            <a href="/compte" aria-current={actif('compte')} className={lienEntete} aria-label={moi ? `Mon compte (${moi.prenom})` : 'Se connecter'}>
+              <CircleUser className="size-5" aria-hidden="true" /><span className="hidden lg:inline">{moi ? moi.prenom : 'Se connecter'}</span>
+            </a>
             <Button asChild className="ml-2">
               <a href="/donner" aria-current={actif('donner')}><Gift aria-hidden="true" />Donner</a>
             </Button>

@@ -78,6 +78,13 @@
   }
   html {
     -webkit-text-size-adjust: 100%;
+    /* un champ atteint au clavier ne se cache ni sous l'en-tête collant, ni sous la barre d'onglets du téléphone */
+    scroll-padding-top: 5rem;
+  }
+  @media (max-width: 767px) {
+    html {
+      scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+    }
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;

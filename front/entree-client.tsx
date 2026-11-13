@@ -4,7 +4,7 @@ import { setNonce } from 'get-nonce';
 import { hydrateRoot } from 'react-dom/client';
 import { App, type Donnees } from './App';
 
-const donnees: Donnees = JSON.parse(document.getElementById('donnees')!.textContent!);
+const donnees: Donnees = JSON.parse(document.getElementById('hydratation')!.textContent!);
 // Les fenêtres (Radix) ajoutent une feuille de style pour bloquer le défilement : la CSP ne l'accepte qu'avec ce nonce.
 setNonce(donnees.nonce);
 hydrateRoot(document.getElementById('racine')!, <App {...donnees} />);

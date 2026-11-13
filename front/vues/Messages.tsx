@@ -105,7 +105,7 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
                   </form>
                 ) : (
                   <Repli variante="ghost" className="sm:w-auto" titre={`Bloquer ${conv.avec} ?`}
-                    description={`${conv.avec} ne pourra plus vous écrire ni vous contacter pour vos annonces. Vous pourrez le débloquer ici.`}
+                    description={`${conv.avec} ne pourra plus vous écrire ni vous contacter pour vos annonces. Vous pourrez débloquer ce membre ici.`}
                     declencheur={<><Ban aria-hidden="true" />{`Bloquer ${conv.avec}`}</>}>
                     <form method="post" action={`/messages/${conv.id}/bloquer`}>
                       <Button type="submit" variant="destructive" className="w-full">{`Bloquer ${conv.avec}`}</Button>
