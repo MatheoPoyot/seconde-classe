@@ -605,7 +605,7 @@ app.get('/donner/mes', connecte, async (req, res) => {
 
 app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
   const moi = req.moi.id;
-  const conversations = await q(`SELECT c.id, c.annonce_id, a.titre, a.mode, a.prix,
+  const conversations = await q(`SELECT c.id, c.annonce_id, a.titre, a.mode, a.prix, extract(epoch FROM a.photo_maj)::bigint AS photo_v,
       CASE WHEN c.acheteur_id = $1 THEN v.prenom ELSE ach.prenom END AS avec,
       CASE WHEN c.acheteur_id = $1 THEN c.non_lu_acheteur ELSE c.non_lu_vendeur END AS non_lu
     FROM conversations c LEFT JOIN annonces a ON a.id = c.annonce_id
@@ -627,11 +627,13 @@ app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
     monAvis = await un('SELECT note, texte FROM avis WHERE conversation_id = $1 AND auteur_id = $2', [conv.id, moi]);
   }
   rendre(req, res, {
-    titre: 'Messages', courant: 'messages',
-    contenu: v.messages({
-      conversations, conv, msgs, moi: req.moi, info: info(req), peutNoter, monAvis,
+    titre: 'Messages', courant: 'messages', vue: 'messages',
+    props: {
+      conversations, conv: conv ?? null, peutNoter, monAvis: monAvis ?? null, info: info(req), ouverte: Boolean(req.params.id),
+      // qui a écrit quoi, sans les identifiants des membres
+      msgs: msgs.map((m) => ({ de_moi: m.auteur_id === moi, texte: m.texte, cree_le: m.cree_le })),
       erreurMessage: req.query.info === 'vide' ? 'Écrivez votre message.' : undefined,
-    }),
+    },
   });
 });
 
