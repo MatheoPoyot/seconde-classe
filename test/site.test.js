@@ -804,4 +804,22 @@ if (!url) {
     assert.equal(r.statut, 400, 'le lien de changement d’adresse ne sert plus');
     assert.equal(await compterOu('utilisateurs', `email = 'yan@exemple.fr'`), 1);
   });
+
+  test('revue : les envois simultanés ne passent pas sous les limites', async () => {
+    const wil = visiteur(), force = visiteur();
+    await inscrire(wil, 'Wil', 'wil@exemple.fr', 'motdepasse1');
+    const essais = await Promise.all(Array.from({ length: 25 }, (_, i) => force('/compte/connexion', form({ email: 'wil@exemple.fr', mdp: `essai${i}` }))));
+    assert.equal(essais.filter((r) => r.statut === 401).length, 10, '10 essais par compte, même envoyés en même temps');
+    assert.equal(essais.filter((r) => r.statut === 429).length, 15);
+    // une connexion réussie n'entame pas la limite
+    for (let i = 0; i < 12; i++) assert.equal((await visiteur()('/compte/connexion', form({ email: 'ines@exemple.fr', mdp: 'motdepasse1' }))).statut, 303);
+    // les messages aussi : 30 en 10 minutes, même envoyés en même temps
+    const xav = visiteur();
+    await inscrire(xav, 'Xav', 'xav@exemple.fr', 'motdepasse1');
+    await wil('/donner', form({ mode: 'don', titre: 'Compas de Wil', categorie: 'geometrie', niveau: '6e', etat: 'Bon état', description: 'Complet.', ville: 'Nantes', remise: 'Devant le collège' }));
+    const compas = (await db.query(`SELECT id FROM annonces WHERE titre = 'Compas de Wil'`)).rows[0].id;
+    const conv = (await xav(`/annonces/${compas}/contacter`, form({ texte: 'Bonjour !' }))).lieu.match(/\d+/)[0];
+    await Promise.all(Array.from({ length: 40 }, (_, i) => xav(`/messages/${conv}`, form({ texte: `Message ${i}` }))));
+    assert.equal(await compterOu('messages', 'conversation_id = $1', [conv]), 30);
+  });
 }

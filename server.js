@@ -114,6 +114,14 @@ function noter(type, qui) {
   if (c && maintenant < c.fin) c.n++;
   else compteurs.set(cle, { n: 1, fin: maintenant + LIMITES[type][1] });
 }
+// Un essai de mot de passe est compté avant le calcul, puis décompté s'il est bon : comptés après, des essais envoyés
+// en même temps passeraient tous sous la limite.
+async function essayerMdp(mdp, stocke, cles) {
+  for (const [type, qui] of cles) noter(type, qui);
+  const correct = await verifierMdp(mdp, stocke);
+  if (correct) for (const [type, qui] of cles) { const c = compteurs.get(cleDe(type, qui)); if (c) c.n--; }
+  return correct;
+}
 
 // ——— Annonces et recherche ———
 
@@ -637,11 +645,11 @@ app.post('/annonces/:id/contacter', connecte, async (req, res) => {
   if (!contenu) return res.redirect(303, `/annonces/${a.id}`);
   if (await bloques(req.moi.id, a.vendeur_id)) return res.redirect(303, `/annonces/${a.id}?info=injoignable`);
   if (limite('message', req.moi.id)) return res.redirect(303, `/annonces/${a.id}?info=trop`);
+  noter('message', req.moi.id); // compté avant d'attendre la base : des envois simultanés ne passent pas tous
   const { id } = await un(`INSERT INTO conversations (annonce_id, acheteur_id, vendeur_id, titre_annonce) VALUES ($1, $2, $3, $4)
     ON CONFLICT (annonce_id, acheteur_id) DO UPDATE SET maj_le = now() RETURNING id`, [a.id, req.moi.id, a.vendeur_id, a.titre]);
   await envoyer(id, req.moi.id, contenu);
   await tracer(req, 'message', `conversation:${id}`);
-  noter('message', req.moi.id);
   res.redirect(303, `/messages/${id}#fin`);
   await notifierMessage(id, req.moi.id);
 });
@@ -682,11 +690,11 @@ app.post('/annonces/:id/signaler', async (req, res) => {
     if (!v.bonne_foi) e.bonne_foi = 'Cochez cette case pour envoyer le signalement.';
     if (Object.keys(e).length) return pageSignaler(req, res, a, v, e, 400);
   }
+  noter('signalement', qui);
   const { rows } = await db.query(`INSERT INTO signalements (type, annonce_id, cible_id, auteur_id, motif, texte, contact, extrait)
     VALUES ('annonce', $1, $2, $3, $4, $5, $6, $7) ON CONFLICT (annonce_id, auteur_id) DO NOTHING RETURNING id`,
   [a.id, a.vendeur_id, req.moi?.id ?? null, motif, v.texte, req.moi ? null : `${v.nom} <${v.email}>`, `${a.titre}\n\n${a.description}`]);
   if (rows.length) await tracer(req, 'signalement', `signalement:${rows[0].id}`);
-  noter('signalement', qui);
   res.redirect(303, `/annonces/${a.id}?info=signalement`);
   // accusé de réception pour un visiteur (DSA, art. 16) ; un membre le voit sur la page
   if (!req.moi && rows.length && !limite('courrielCompte', v.email)) {
@@ -903,12 +911,13 @@ app.post('/donner', connecte, async (req, res) => {
     uai: champ(req, 'uai', 8),
   };
   const etablissements = await mesEtablissements(req.moi.id);
+  const trop = () => pageDonner(req, res, f, { general: 'Vous avez déposé beaucoup d’annonces aujourd’hui. Réessayez demain.' }, 429, false, etablissements);
   if (f.id) {
     const existe = await un('SELECT extract(epoch FROM photo_maj)::bigint AS photo_v FROM annonces WHERE id = $1 AND vendeur_id = $2', [f.id, req.moi.id]);
     if (!existe) return pasTrouve(req, res);
     f.photo_v = existe.photo_v;
   } else if (limite('annonce', req.moi.id)) {
-    return pageDonner(req, res, f, { general: 'Vous avez déposé beaucoup d’annonces aujourd’hui. Réessayez demain.' }, 429, false, etablissements);
+    return trop();
   }
   const e = {};
   const prix = Math.round(Number(f.prix.replace(',', '.')) * 100) / 100;
@@ -944,13 +953,15 @@ app.post('/donner', connecte, async (req, res) => {
     await tracer(req, 'modification', `annonce:${f.id}`);
     await rapprocher(f.id);
   } else {
+    // revérifié au moment d'enregistrer (la photo et la ville ont pris du temps) : des dépôts simultanés ne passent pas tous
+    if (limite('annonce', req.moi.id)) return trop();
+    noter('annonce', req.moi.id);
     const { id } = await un(`INSERT INTO annonces (vendeur_id, titre, mode, prix, categorie, niveau, etat, description, ville, lat, lon, remise,
         recherche, photo, photo_mini, photo_type, photo_maj, uai)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
         CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END, $17) RETURNING id`, valeurs);
     await tracer(req, 'annonce', `annonce:${id}`);
     await rapprocher(id);
-    noter('annonce', req.moi.id);
   }
   res.redirect(303, `/donner/mes?info=${f.id ? 'modifiee' : 'publiee'}`);
 });
@@ -1023,9 +1034,9 @@ app.post('/messages/:id', connecte, async (req, res) => {
   if (!contenu) return res.redirect(303, `/messages/${conv.id}?info=vide#fin`);
   if (conv.partie || await bloques(req.moi.id, conv.autre)) return res.redirect(303, `/messages/${conv.id}?info=ferme#fin`);
   if (limite('message', req.moi.id)) return res.redirect(303, `/messages/${conv.id}?info=trop#fin`);
+  noter('message', req.moi.id);
   await envoyer(conv.id, req.moi.id, contenu);
   await tracer(req, 'message', `conversation:${conv.id}`);
-  noter('message', req.moi.id);
   res.redirect(303, `/messages/${conv.id}#fin`);
   await notifierMessage(conv.id, req.moi.id);
 });
@@ -1051,6 +1062,7 @@ app.post('/messages/:id/signaler', connecte, async (req, res) => {
   const motif = parmi(req.form.get('motif'), MOTIFS_MEMBRE.map(([id]) => id));
   if (!motif) return res.redirect(303, `/messages/${conv.id}`);
   if (limite('signalement', req.moi.id)) return res.redirect(303, `/messages/${conv.id}?info=trop`);
+  noter('signalement', req.moi.id);
   const derniers = await q(`SELECT u.prenom, m.texte, m.cree_le FROM messages m JOIN utilisateurs u ON u.id = m.auteur_id
     WHERE m.conversation_id = $1 ORDER BY m.id DESC LIMIT 20`, [conv.id]);
   const extrait = derniers.reverse().map((m) => `${m.prenom} (${m.cree_le.toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}) : ${m.texte}`).join('\n');
@@ -1058,7 +1070,6 @@ app.post('/messages/:id/signaler', connecte, async (req, res) => {
     VALUES ('membre', $1, $2, $3, $4, $5, $6) ON CONFLICT (conversation_id, auteur_id) WHERE type = 'membre' DO NOTHING RETURNING id`,
   [conv.autre, conv.id, req.moi.id, motif, champ(req, 'texte', 1000), extrait]);
   if (rows.length) await tracer(req, 'signalement', `signalement:${rows[0].id}`);
-  noter('signalement', req.moi.id);
   res.redirect(303, `/messages/${conv.id}?info=signalement-membre`);
 });
 
@@ -1302,15 +1313,14 @@ app.post('/compte/connexion', async (req, res) => {
   const valeurs = { email: champ(req, 'email').toLowerCase() };
   const suite = sur(req.form.get('suite')) ?? '/';
   const ip = reseau(req.ip);
+  const u = await un('SELECT id, mdp, suspendu_le, email_verifie_le FROM utilisateurs WHERE email = $1', [valeurs.email]);
+  // la limite est vérifiée juste avant l'essai, sans attente entre les deux
   if (limite('connexionIp', ip) || limite('connexionCompte', valeurs.email)) {
     return pageConnexion(req, res, { v: valeurs, suite, statut: 429, erreurs: { general: 'Trop de tentatives. Réessayez dans un quart d’heure.' } });
   }
-  const u = await un('SELECT id, mdp, suspendu_le, email_verifie_le FROM utilisateurs WHERE email = $1', [valeurs.email]);
-  const correct = await verifierMdp(String(req.form.get('mdp') ?? ''), u?.mdp ?? FACTICE);
+  // une réussite sur un autre compte ne remet jamais ces compteurs à zéro
+  const correct = await essayerMdp(String(req.form.get('mdp') ?? ''), u?.mdp ?? FACTICE, [['connexionIp', ip], ['connexionCompte', valeurs.email]]);
   if (!u || !correct) {
-    // une réussite sur un autre compte ne remet jamais ces compteurs à zéro
-    noter('connexionIp', ip);
-    noter('connexionCompte', valeurs.email);
     return pageConnexion(req, res, { v: valeurs, suite, statut: 401, erreurs: { general: 'Adresse e-mail ou mot de passe incorrect.' } });
   }
   compteurs.delete(cleDe('connexionCompte', valeurs.email));
@@ -1422,8 +1432,7 @@ async function verifierMdpActuel(req, res, champMdp, cleErreur) {
     await pageCompte(req, res, valeurs, { [cleErreur]: 'Trop de tentatives. Réessayez dans un quart d’heure.' }, 429);
     return null;
   }
-  if (!(await verifierMdp(String(req.form.get(champMdp) ?? ''), u.mdp))) {
-    noter('connexionCompte', u.email);
+  if (!(await essayerMdp(String(req.form.get(champMdp) ?? ''), u.mdp, [['connexionCompte', u.email]]))) {
     await pageCompte(req, res, valeurs, { [cleErreur]: 'Mot de passe incorrect.' }, 400);
     return null;
   }
@@ -1521,8 +1530,7 @@ app.post('/compte/supprimer', connecte, async (req, res) => {
   if (limite('connexionCompte', u.email)) {
     return pageCompte(req, res, valeurs, { mdpSuppression: 'Trop de tentatives. Réessayez dans un quart d’heure.' }, 429);
   }
-  if (!(await verifierMdp(String(req.form.get('mdp') ?? ''), u.mdp))) {
-    noter('connexionCompte', u.email);
+  if (!(await essayerMdp(String(req.form.get('mdp') ?? ''), u.mdp, [['connexionCompte', u.email]]))) {
     return pageCompte(req, res, valeurs, { mdpSuppression: 'Mot de passe incorrect.' }, 400);
   }
   await anonymiser(req.moi.id);
