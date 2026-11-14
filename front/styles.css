@@ -172,6 +172,45 @@ form[aria-busy] :is(button, [type='submit']) {
   .avis-navigation { bottom: 1.5rem; }
 }
 
+/* Téléphone : les filtres de Chercher montent du bas quand la case « Filtres » est cochée (CSS seul, marche sans JavaScript). */
+.fond-filtres {
+  display: none;
+}
+@media (max-width: 47.99rem) {
+  :root:has(#c-voir-filtres:checked) {
+    overflow: hidden;
+  }
+  :root:has(#c-voir-filtres:checked) .fond-filtres {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgb(0 0 0 / 0.4);
+  }
+  :root:has(#c-voir-filtres:checked) #filtres {
+    display: flex;
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 50;
+    max-height: 85dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-top: 1px solid var(--border);
+    border-radius: 1rem 1rem 0 0;
+    background: var(--card);
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 24px rgb(0 0 0 / 0.15);
+  }
+  /* Une conversation ouverte occupe tout l'écran : ni pied de page ni onglets, la zone d'écriture reste en bas. */
+  :root:has([data-conversation]) :is(#pied, #onglets) {
+    display: none;
+  }
+  :root:has([data-conversation]) #contenu {
+    padding-bottom: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

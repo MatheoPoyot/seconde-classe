@@ -38,11 +38,11 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
   const connexion = `/compte?suite=${encodeURIComponent(`/annonces/${a.id}`)}`;
 
   const contact = a.conv_id ? (
-    <Button asChild size="lg" className="w-full"><a href={`/messages/${a.conv_id}`}><MessageCircle aria-hidden="true" />{`Voir la conversation avec ${a.vendeur_prenom}`}</a></Button>
+    <Button asChild size="lg" className="w-full max-md:flex-1"><a href={`/messages/${a.conv_id}`}><MessageCircle aria-hidden="true" />{`Voir la conversation avec ${a.vendeur_prenom}`}</a></Button>
   ) : !moi ? (
-    <Button asChild size="lg" className="w-full"><a href={connexion}><MessageCircle aria-hidden="true" />{`Contacter ${a.vendeur_prenom}`}</a></Button>
+    <Button asChild size="lg" className="w-full max-md:flex-1"><a href={connexion}><MessageCircle aria-hidden="true" />{`Contacter ${a.vendeur_prenom}`}</a></Button>
   ) : (
-    <Repli variante="default" titre={`Écrire à ${a.vendeur_prenom}`} description="Convenez d’un lieu public et d’un moment pour la remise."
+    <Repli variante="default" className="max-md:flex-1" titre={`Écrire à ${a.vendeur_prenom}`} description="Convenez d’un lieu public et d’un moment pour la remise."
       declencheur={<><MessageCircle aria-hidden="true" />{`Contacter ${a.vendeur_prenom}`}</>}>
       <form method="post" action={`/annonces/${a.id}/contacter`} className="flex flex-col gap-4">
         <Champ label="Votre message" name="texte" multiligne rows={4} maxLength={2000} defaultValue="Bonjour, cet objet est-il toujours disponible ?" />
@@ -52,7 +52,7 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
   );
 
   return (
-    <Page className="gap-5">
+    <Page className="gap-5 max-md:pb-24">
       <Breadcrumb>
         <BreadcrumbList className="text-base">
           <BreadcrumbItem><BreadcrumbLink href="/" className="inline-flex min-h-11 items-center">Annonces</BreadcrumbLink></BreadcrumbItem>
@@ -99,16 +99,20 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
               <span>{`Pour les familles ${article(a.etab_nom)}`}<a href={`/etablissements/${a.uai}`} className="font-bold text-bleu underline-offset-4 hover:underline">{a.etab_nom}</a>{` (${a.etab_commune})`}</span>
             </p>
           )}
-          <div className="flex flex-col gap-3 pt-1">
-            {a.mien ? (
-              <Button asChild size="lg" className="w-full"><a href={`/donner?modifier=${a.id}`}><Pencil aria-hidden="true" />Modifier l’annonce</a></Button>
-            ) : !terminee && !a.cachee && (
-              <>
-                {contact}
-                <BoutonFavori id={a.id} titre={a.titre} favori={a.favori} connecte={Boolean(moi)} retour={`/annonces/${a.id}`} large />
-              </>
-            )}
-          </div>
+          {(a.mien || (!terminee && !a.cachee)) && (
+            // sur téléphone, les actions restent au-dessus des onglets, à portée du pouce
+            <div className="flex flex-col gap-3 pt-1 max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:flex-row max-md:items-center max-md:border-t max-md:bg-card/95 max-md:px-4 max-md:py-2.5 max-md:backdrop-blur">
+              <Prix mode={a.mode} prix={a.prix} className="shrink-0 md:hidden" />
+              {a.mien ? (
+                <Button asChild size="lg" className="w-full max-md:flex-1"><a href={`/donner?modifier=${a.id}`}><Pencil aria-hidden="true" />Modifier l’annonce</a></Button>
+              ) : (
+                <>
+                  {contact}
+                  <BoutonFavori id={a.id} titre={a.titre} favori={a.favori} connecte={Boolean(moi)} retour={`/annonces/${a.id}`} large />
+                </>
+              )}
+            </div>
+          )}
         </section>
 
         <div className="flex flex-col gap-6">

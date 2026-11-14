@@ -121,10 +121,13 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
         </a>
       )}
       <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
-        <nav aria-label="Rubriques du compte" className="hidden lg:block">
-          <ul className="sticky top-20 flex flex-col gap-1">
+        {/* sommaire : une rangée qui défile sur téléphone, une colonne sur grand écran */}
+        <nav aria-label="Rubriques du compte" className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 lg:overflow-visible lg:pb-0">
+          <ul className="flex w-max gap-2 sm:w-auto sm:flex-wrap lg:sticky lg:top-20 lg:flex-col lg:gap-1">
             {rubriques.map(([id, nom]) => (
-              <li key={id}><a href={`#${id}`} className="flex h-11 items-center rounded-lg px-3 font-bold text-muted-foreground hover:bg-accent hover:text-foreground">{nom}</a></li>
+              <li key={id}>
+                <a href={`#${id}`} className="inline-flex h-11 items-center rounded-full border border-input bg-card px-4 text-sm font-bold whitespace-nowrap hover:bg-accent hover:text-foreground lg:flex lg:rounded-lg lg:border-0 lg:bg-transparent lg:px-3 lg:text-base lg:text-muted-foreground">{nom}</a>
+              </li>
             ))}
           </ul>
         </nav>

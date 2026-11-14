@@ -15,7 +15,8 @@ export const distance = (km: string | null) => (km == null ? null : Number(km) <
 // `nouveau` : arrivée depuis la dernière visite d'une alerte.
 export function CarteAnnonce({ a, retour, connecte, photo, nouveau = false }: { a: Carte; retour: string; connecte: boolean; photo?: string; nouveau?: boolean }) {
   const quand = useQuand();
-  const lieu = [a.ville, distance(a.km)].filter(Boolean).join(', ');
+  // court, pour tenir sur une ligne dans une carte de téléphone
+  const lieu = [a.ville, a.km == null ? null : Number(a.km) < 1 ? '< 1 km' : `${a.km} km`].filter(Boolean).join(' · ');
   return (
     <article id={`a-${a.id}`} className="group relative flex flex-col overflow-hidden rounded-2xl border bg-card transition-shadow duration-200 focus-within:ring-[3px] focus-within:ring-ring/50 hover:shadow-md">
       <div className="relative aspect-[4/3] overflow-hidden bg-muted">
@@ -36,11 +37,12 @@ export function CarteAnnonce({ a, retour, connecte, photo, nouveau = false }: { 
         <h3 className="line-clamp-2 leading-snug font-bold">
           <a href={`/annonces/${a.id}`} className="outline-none after:absolute after:inset-0 after:content-['']">{a.titre}</a>
         </h3>
-        <p className="text-sm text-muted-foreground">{`${a.niveau} · ${a.etat}`}</p>
-        <p className="mt-auto flex items-start gap-1 pt-1 text-sm text-muted-foreground">
-          <MapPin className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <span>{`${lieu} · ${quand(a.cree_le)}`}</span>
+        <p className="truncate text-sm text-muted-foreground">{`${a.niveau} · ${a.etat}`}</p>
+        <p className="mt-auto flex min-w-0 items-center gap-1 pt-1 text-sm text-muted-foreground">
+          <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{lieu}</span>
         </p>
+        <p className="text-xs text-muted-foreground">{quand(a.cree_le)}</p>
       </div>
       {!a.mien && <BoutonFavori id={a.id} titre={a.titre} favori={a.favori} connecte={connecte} retour={retour} />}
     </article>
