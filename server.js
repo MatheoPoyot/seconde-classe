@@ -389,6 +389,15 @@ app.use('/static', express.static(fileURLToPath(new URL('public', import.meta.ur
 // fichiers du front : leur nom change à chaque build, ils peuvent rester un an en cache
 app.use('/assets', express.static(fileURLToPath(new URL('client/assets', dist)), { immutable: true, maxAge: '1y', index: false }));
 
+// Navigation sans rechargement (front/navigation.ts) : avec l'en-tête X-Navigation, une page répond par ses données en JSON
+// (voir rendre()) et une redirection par son adresse, ancre comprise (un fetch qui suit une redirection la perdrait).
+const enNavigation = (req) => req.get('x-navigation') === '1';
+app.use((req, res, next) => {
+  res.vary('X-Navigation');
+  if (enNavigation(req)) res.redirect = (a, b) => res.set('X-Navigation', '1').json({ redirection: typeof a === 'number' ? b : a });
+  next();
+});
+
 // Pour la surveillance du serveur : répond « ok » si la base répond.
 app.get('/sante', async (req, res) => {
   await db.query('SELECT 1');
@@ -503,9 +512,10 @@ function rendre(req, res, { titre, courant, vue, props = {}, statut = 200, parta
     ...partage,
   };
   apercu.image = origine(req) + apercu.image;
-  res.status(statut).type('html').send(rendrePage({
-    vue, props, titre, apercu, moi: pourMoi(req.moi), courant, maintenant: Date.now(), nonce: res.locals.nonce, ressources: RESSOURCES,
-  }));
+  const donnees = { vue, props, moi: pourMoi(req.moi), courant, maintenant: Date.now() };
+  // `version` : le front d'une version précédente recharge la page entière pour prendre le nouveau
+  if (enNavigation(req)) return res.status(statut).set('X-Navigation', '1').json({ ...donnees, titre, version: RESSOURCES.js });
+  res.status(statut).type('html').send(rendrePage({ ...donnees, titre, apercu, nonce: res.locals.nonce, ressources: RESSOURCES }));
 }
 const erreur = (titre, texte) => ({ titre, vue: 'erreur', props: { titre, texte } });
 const pasTrouve = (req, res) =>

@@ -876,4 +876,38 @@ if (!url) {
     assert.equal(await compterOu('utilisateurs', `email = 'fantome@exemple.fr'`), 0);
     assert.equal(await compterOu('utilisateurs', `email = 'rose@exemple.fr'`), 1);
   });
+
+  test('navigation sans rechargement : pages et redirections en JSON', async () => {
+    const yael = visiteur(), anonyme = visiteur();
+    const nav = { 'x-navigation': '1' };
+    const json = (r) => (assert.match(r.type, /json/), JSON.parse(r.page));
+    // une page : ses données seules, les mêmes que pour l'hydratation
+    let d = json(await anonyme('/', undefined, nav));
+    assert.equal(d.vue, 'chercher');
+    assert.ok(!d.moi, 'visiteur');
+    assert.match(d.version, /^\/assets\/entree-client-[\w-]+\.js$/);
+    assert.equal(d.nonce, undefined);
+    assert.doesNotMatch(JSON.stringify(d), /@/, 'aucune adresse e-mail');
+    // le cache du navigateur ne confond pas la page et ses données
+    for (const entetes of [nav, {}]) assert.match((await fetch(adresse + '/', { headers: entetes })).headers.get('vary'), /X-Navigation/i);
+    // une page inconnue, une page réservée aux membres
+    let r = await anonyme('/nulle-part', undefined, nav);
+    assert.equal(r.statut, 404);
+    assert.equal(json(r).vue, 'erreur');
+    assert.deepEqual(json(await anonyme('/messages', undefined, nav)), { redirection: '/compte?suite=%2Fmessages' });
+
+    // une action : l'adresse où aller, ancre comprise ; une erreur de saisie : la page, avec son code
+    await inscrire(yael, 'Yaël', 'yael@exemple.fr', 'motdepasse1');
+    assert.deepEqual(json(await yael('/compte/profil', form({ prenom: 'Yaël', ville: '' }), nav)), { redirection: '/compte?info=profil' });
+    r = await yael('/compte/profil', form({ prenom: '', ville: '' }), nav);
+    assert.equal(r.statut, 400);
+    d = json(r);
+    assert.equal(d.vue, 'compte');
+    assert.equal(d.props.erreurs.prenom, 'Indiquez votre prénom.');
+    assert.equal(d.moi.prenom, 'Yaël');
+    const { alerte } = json(await yael('/alertes', form({ recherche: 'q=compas' }), { accept: 'application/json' }));
+    assert.deepEqual(json(await yael(`/alertes/${alerte.id}/pause`, form({}), nav)), { redirection: `/alertes?info=alerte-modifiee#alerte-${alerte.id}` });
+    // sans l'en-tête, rien ne change : redirection classique
+    assert.equal((await yael(`/alertes/${alerte.id}/pause`, form({}))).lieu, `/alertes?info=alerte-modifiee#alerte-${alerte.id}`);
+  });
 }

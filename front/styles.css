@@ -131,6 +131,47 @@
   -webkit-box-decoration-break: clone;
 }
 
+/* Navigation sans rechargement (front/navigation.ts) : barre de chargement en haut, avis d'échec, titre qui reçoit le focus. */
+@keyframes chargement {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+html.navigation-en-cours::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  width: 40%;
+  height: 3px;
+  background: var(--primary);
+  animation: chargement 900ms ease-in-out infinite;
+}
+form[aria-busy] :is(button, [type='submit']) {
+  opacity: 0.6;
+  pointer-events: none;
+}
+#contenu h1:focus {
+  outline: none;
+}
+.avis-navigation {
+  position: fixed;
+  inset-inline: 1rem;
+  bottom: calc(5rem + env(safe-area-inset-bottom));
+  z-index: 60;
+  margin-inline: auto;
+  max-width: 28rem;
+  border-radius: 0.75rem;
+  background: var(--destructive);
+  padding: 0.75rem 1rem;
+  color: white;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
+}
+@media (min-width: 48rem) {
+  .avis-navigation { bottom: 1.5rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
