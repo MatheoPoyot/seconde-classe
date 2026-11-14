@@ -822,4 +822,58 @@ if (!url) {
     await Promise.all(Array.from({ length: 40 }, (_, i) => xav(`/messages/${conv}`, form({ texte: `Message ${i}` }))));
     assert.equal(await compterOu('messages', 'conversation_id = $1', [conv]), 30);
   });
+
+  test('revue : modération, la photo masquée, la cloche et les comptes jamais activés', async () => {
+    const gus = visiteur(), rose = visiteur(), mod = visiteur(), anonyme = visiteur();
+    await inscrire(gus, 'Gus', 'gus@exemple.fr', 'motdepasse1');
+    await inscrire(rose, 'Rose', 'rose@exemple.fr', 'motdepasse1');
+    await inscrire(mod, 'Odile', 'odile@exemple.fr', 'motdepasse1');
+    await db.query(`UPDATE utilisateurs SET moderateur = true WHERE email = 'odile@exemple.fr'`);
+    await rose('/alertes', form({ recherche: 'cat=cartables' }));
+    const depot = new FormData();
+    for (const [k, val] of Object.entries({ mode: 'don', titre: 'Trousse de Gus', categorie: 'cartables', niveau: 'Primaire', etat: 'Bon état',
+      description: 'Rouge.', ville: 'Nantes', remise: 'Devant l’école' })) depot.append(k, val);
+    depot.append('photo', new Blob([await sharp({ create: { width: 40, height: 40, channels: 3, background: '#bb0000' } }).jpeg().toBuffer()], { type: 'image/jpeg' }), 'p.jpg');
+    await gus('/donner', depot);
+    const { id: trousse, vendeur_id: idGus } = (await db.query(`SELECT id, vendeur_id FROM annonces WHERE titre = 'Trousse de Gus'`)).rows[0];
+    assert.equal((await anonyme(`/annonces/${trousse}/photo`)).statut, 200);
+    assert.match((await rose('/')).page, /aria-label="Alertes, 1 nouvelle annonce"/);
+
+    // une annonce masquée : sa photo n'est plus servie qu'à son auteur et à la modération
+    await mod('/moderation/decisions', form({ cle: `annonce:${trousse}`, action: 'masquer', motif: 'contenu', explication: 'Photo sans rapport avec une fourniture.' }));
+    assert.equal((await anonyme(`/annonces/${trousse}/photo`)).statut, 404);
+    assert.equal((await rose(`/annonces/${trousse}/photo?taille=mini`)).statut, 404);
+    assert.equal((await gus(`/annonces/${trousse}/photo`)).statut, 200);
+    assert.equal((await mod(`/annonces/${trousse}/photo`)).statut, 200);
+    const decision = (await db.query(`SELECT id FROM decisions WHERE annonce_id = $1 AND action = 'masquer'`, [trousse])).rows[0].id;
+    await mod(`/moderation/decisions/${decision}/annuler`, form({}));
+    assert.match((await rose('/')).page, /aria-label="Alertes, 1 nouvelle annonce"/);
+
+    // vendeur suspendu : ses annonces ne comptent plus sous la cloche, ne partent pas dans le récapitulatif, et leur photo non plus
+    await mod('/moderation/decisions', form({ cle: `membre:${idGus}`, action: 'suspendre', motif: 'conditions', explication: 'Compte suspendu pour le test.' }));
+    assert.doesNotMatch((await rose('/')).page, /aria-label="Alertes, 1 nouvelle annonce"/);
+    assert.equal((await anonyme(`/annonces/${trousse}/photo`)).statut, 404);
+    const depuis = envoyes.length;
+    const { envoyerRecapitulatifs, purger } = await import('../server.js');
+    await envoyerRecapitulatifs();
+    assert.equal(envoyes.slice(depuis).filter((e) => e.a === 'rose@exemple.fr').length, 0);
+
+    // une décision sur un membre qui n'existe pas : page introuvable, pas une erreur
+    assert.equal((await mod('/moderation/decisions', form({ cle: 'membre:99999999', action: 'suspendre', explication: 'Membre inconnu, pour voir.' }))).statut, 404);
+    assert.equal((await mod('/moderation/decisions', form({ cle: 'membre:99999999999', action: 'classer' }))).lieu, '/moderation');
+
+    // l'accusé de réception d'un signalement ne reprend pas le nom tapé par le visiteur (il part vers une adresse non vérifiée)
+    const dico = (await db.query(`SELECT id FROM annonces WHERE titre = 'Dictionnaire de latin'`)).rows[0].id;
+    await anonyme(`/annonces/${dico}/signaler`, form({ motif: 'autre', texte: 'Une explication assez longue.', nom: 'Gagnez sur arnaque.example', email: 'tiers@exemple.fr', bonne_foi: 'oui' }));
+    for (let i = 0; i < 100 && !envoyes.some((e) => e.a === 'tiers@exemple.fr'); i++) await new Promise((ok) => setTimeout(ok, 20));
+    const accuse = envoyes.find((e) => e.a === 'tiers@exemple.fr');
+    assert.doesNotMatch(accuse.texte + accuse.html, /arnaque\.example/);
+
+    // purge : un compte jamais activé est effacé au bout de 30 jours, avec sa ligne du journal ; pas un compte activé
+    await visiteur()('/compte/inscription', form({ prenom: 'Fantôme', email: 'fantome@exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+    await db.query(`UPDATE utilisateurs SET cree_le = now() - interval '31 days' WHERE email IN ('fantome@exemple.fr', 'rose@exemple.fr')`);
+    await purger();
+    assert.equal(await compterOu('utilisateurs', `email = 'fantome@exemple.fr'`), 0);
+    assert.equal(await compterOu('utilisateurs', `email = 'rose@exemple.fr'`), 1);
+  });
 }

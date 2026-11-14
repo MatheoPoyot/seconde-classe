@@ -149,6 +149,9 @@ export function lireRecherche(p) {
   };
 }
 
+// Une annonce `a` masquée par la modération, ou dont le vendeur est suspendu : plus visible des autres membres.
+const CACHEE = '(a.masquee_le IS NOT NULL OR EXISTS (SELECT 1 FROM utilisateurs v WHERE v.id = a.vendeur_id AND v.suspendu_le IS NOT NULL))';
+
 // Les annonces vues par `moi` : distance à sa ville et favori en plus. Jamais la photo elle-même.
 function annoncesSql(r, moi) {
   let km = 'NULL::numeric';
@@ -161,8 +164,7 @@ function annoncesSql(r, moi) {
   const favori = moi ? `EXISTS (SELECT 1 FROM favoris f WHERE f.annonce_id = a.id AND f.utilisateur_id = ${r.$(moi.id)})` : 'false';
   return `SELECT a.id, a.vendeur_id, a.titre, a.mode, a.prix, a.categorie, a.niveau, a.etat, a.description, a.ville,
       a.remise, a.statut, a.recherche, a.uai, a.cree_le, extract(epoch FROM a.photo_maj)::bigint AS photo_v, ${km} AS km, ${favori} AS favori,
-      -- masquée par la modération, ou vendeur suspendu : plus visible des autres membres
-      (a.masquee_le IS NOT NULL OR EXISTS (SELECT 1 FROM utilisateurs v WHERE v.id = a.vendeur_id AND v.suspendu_le IS NOT NULL)) AS cachee
+      ${CACHEE} AS cachee
     FROM annonces a`;
 }
 
@@ -449,7 +451,7 @@ const origine = (req) => `${req.protocol}://${req.get('host')}`;
 // Les annonces nouvelles des alertes actives de `u` (encore en ligne), pour la cloche de l'en-tête.
 const NOUVEAUTES = `(SELECT count(DISTINCT ar.annonce_id)::int FROM alertes_resultats ar
   JOIN alertes al ON al.id = ar.alerte_id JOIN annonces a ON a.id = ar.annonce_id
-  WHERE al.utilisateur_id = u.id AND al.active AND NOT ar.vu AND a.statut <> 'terminee' AND a.masquee_le IS NULL)`;
+  WHERE al.utilisateur_id = u.id AND al.active AND NOT ar.vu AND a.statut <> 'terminee' AND NOT ${CACHEE})`;
 
 // Ce qu'une carte d'annonce montre : jamais le lieu de remise, l'établissement ni l'identifiant du vendeur.
 const pourCarte = (a, moi) => ({
@@ -476,6 +478,12 @@ export async function purger() {
   await db.query(`DELETE FROM signalements WHERE traite_le < now() - interval '1 year'`);
   await db.query(`DELETE FROM alertes_resultats WHERE vu AND trouve_le < now() - interval '90 days'`);
   await db.query(`DELETE FROM jetons WHERE expire_le < now() - interval '7 days'`);
+  // Un compte jamais activé au bout de 30 jours : l'adresse est peut-être celle d'un tiers, qui n'a rien demandé.
+  // Il n'a rien pu publier ; sa ligne du journal part avec lui (une décision de modération le garderait).
+  await db.query(`WITH vieux AS (SELECT u.id FROM utilisateurs u WHERE u.email_verifie_le IS NULL AND u.supprime_le IS NULL
+      AND u.cree_le < now() - interval '30 days' AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.cible_id = u.id)),
+    journal AS (DELETE FROM journal_identification WHERE utilisateur_id IN (SELECT id FROM vieux))
+    DELETE FROM utilisateurs WHERE id IN (SELECT id FROM vieux)`);
   await db.query('DELETE FROM sessions WHERE expire_le < now()');
 }
 
@@ -581,11 +589,12 @@ app.get('/annonces/:id', async (req, res) => {
 
 app.get('/annonces/:id/photo', async (req, res) => {
   const mini = req.query.taille === 'mini';
-  const p = await un(`SELECT CASE WHEN $2 THEN coalesce(photo_mini, photo) ELSE photo END AS donnees, photo_type
-    FROM annonces WHERE id = $1 AND photo IS NOT NULL`, [req.params.id, mini]);
-  if (!p) return res.sendStatus(404);
-  // l'adresse change avec la photo (?v=…), elle peut donc rester en cache
-  res.set('Cache-Control', 'public, max-age=31536000, immutable').type(p.photo_type).send(p.donnees);
+  const p = await un(`SELECT CASE WHEN $2 THEN coalesce(a.photo_mini, a.photo) ELSE a.photo END AS donnees, a.photo_type, a.vendeur_id, ${CACHEE} AS cachee
+    FROM annonces a WHERE a.id = $1 AND a.photo IS NOT NULL`, [req.params.id, mini]);
+  // comme l'annonce : masquée, sa photo ne va plus qu'au vendeur et aux modérateurs
+  if (!p || (p.cachee && p.vendeur_id !== req.moi?.id && !req.moi?.moderateur)) return res.sendStatus(404);
+  // l'adresse change avec la photo (?v=…), elle peut donc rester en cache (sauf masquée)
+  res.set('Cache-Control', p.cachee ? 'private, no-store' : 'public, max-age=31536000, immutable').type(p.photo_type).send(p.donnees);
 });
 
 app.post('/annonces/:id/favori', connecte, async (req, res) => {
@@ -836,7 +845,7 @@ export async function envoyerRecapitulatifs() {
     FROM alertes_resultats ar JOIN alertes al ON al.id = ar.alerte_id JOIN utilisateurs u ON u.id = al.utilisateur_id
       JOIN annonces a ON a.id = ar.annonce_id
     WHERE NOT ar.envoye AND NOT ar.vu AND al.active AND u.courriel_alertes AND u.email IS NOT NULL AND u.email_verifie_le IS NOT NULL
-      AND u.suspendu_le IS NULL AND a.statut <> 'terminee' AND a.masquee_le IS NULL
+      AND u.suspendu_le IS NULL AND a.statut <> 'terminee' AND NOT ${CACHEE}
     ORDER BY u.id, a.cree_le DESC`);
   const parMembre = Map.groupBy(lignes, (l) => l.uid);
   let envois = 0;
@@ -1151,7 +1160,7 @@ app.get('/etablissements/:uai', async (req, res) => {
   const moi = req.moi;
   const e = await un(`SELECT e.*,
       (SELECT count(*)::int FROM membres_etablissements m WHERE m.uai = e.uai) AS familles,
-      (SELECT count(*)::int FROM annonces a WHERE a.uai = e.uai AND a.statut <> 'terminee' AND a.masquee_le IS NULL) AS en_cours,
+      (SELECT count(*)::int FROM annonces a WHERE a.uai = e.uai AND a.statut <> 'terminee' AND NOT ${CACHEE}) AS en_cours,
       EXISTS (SELECT 1 FROM membres_etablissements m WHERE m.uai = e.uai AND m.utilisateur_id = $2) AS membre
     FROM etablissements e WHERE e.uai = $1`, [req.params.uai, moi?.id ?? 0]);
   if (!e) return pasTrouve(req, res);
@@ -1655,12 +1664,13 @@ app.post('/moderation/decisions', moderation, async (req, res) => {
   const [type, id] = String(req.form.get('cle') ?? '').split(':');
   const n = Number(id);
   const action = parmi(req.form.get('action'), type === 'annonce' ? ['masquer', 'suspendre', 'classer'] : ['suspendre', 'classer']);
-  if (!action || !['annonce', 'membre'].includes(type) || !Number.isInteger(n)) return res.redirect(303, '/moderation');
+  if (!action || !['annonce', 'membre'].includes(type) || !/^\d{1,9}$/.test(id)) return res.redirect(303, '/moderation');
   const motif = parmi(req.form.get('motif'), MOTIFS_DECISION.map(([m]) => m)) ?? 'conditions';
   const explication = champ(req, 'explication', 2000);
   if (action !== 'classer' && explication.length < 10) return res.redirect(303, '/moderation?info=explication');
   const annonce = type === 'annonce' ? await un('SELECT id, vendeur_id, titre FROM annonces WHERE id = $1', [n]) : null;
   if (type === 'annonce' && !annonce) return pasTrouve(req, res);
+  if (type === 'membre' && !(await un('SELECT 1 FROM utilisateurs WHERE id = $1', [n]))) return pasTrouve(req, res);
   const cible = annonce?.vendeur_id ?? n;
   if (cible === req.moi.id) return res.redirect(303, '/moderation?info=soi-meme');
   await transaction(async (c) => {
