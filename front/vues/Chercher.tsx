@@ -44,13 +44,29 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
       if (champ.closest('#filtres') && telephone.matches) return;
       if (champ.form?.id === 'recherche' && champ.type !== 'search') champ.form.requestSubmit();
     };
+    const voir = () => document.getElementById('c-voir-filtres') as HTMLInputElement | null;
+    // le panneau ouvert reçoit le focus : au clavier ou au lecteur d'écran, on n'a pas à traverser la page cachée derrière
+    const ouvrir = (e: Event) => {
+      if (e.target === voir() && voir()!.checked) document.getElementById('filtres')?.focus();
+    };
     const fermer = (e: KeyboardEvent) => {
-      const voir = document.getElementById('c-voir-filtres') as HTMLInputElement | null;
-      if (e.key === 'Escape' && voir?.checked) { voir.checked = false; voir.focus(); }
+      if (e.key === 'Escape' && voir()?.checked) { voir()!.checked = false; voir()!.focus(); }
+    };
+    // … et il se referme quand le focus en sort, plutôt que de le laisser sous le voile
+    const sortir = (e: FocusEvent) => {
+      const vers = e.relatedTarget as Element | null;
+      if (voir()?.checked && vers && (e.target as Element).closest('#filtres') && !vers.closest('#filtres')) voir()!.checked = false;
     };
     document.addEventListener('change', appliquer);
+    document.addEventListener('change', ouvrir);
     document.addEventListener('keydown', fermer);
-    return () => { document.removeEventListener('change', appliquer); document.removeEventListener('keydown', fermer); };
+    document.addEventListener('focusout', sortir);
+    return () => {
+      document.removeEventListener('change', appliquer);
+      document.removeEventListener('change', ouvrir);
+      document.removeEventListener('keydown', fermer);
+      document.removeEventListener('focusout', sortir);
+    };
   }, []);
 
   const barre = (
@@ -130,7 +146,8 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
         <div className="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:overflow-visible md:px-0 md:pb-0">
           <ul aria-label="Raccourcis" className="flex w-max items-center gap-2 md:w-auto md:flex-wrap">
             <li className="md:hidden">
-              <input type="checkbox" id="c-voir-filtres" className="peer sr-only" aria-controls="filtres" />
+              {/* autoComplete : après Retour, le navigateur ne rouvre pas le panneau sur les résultats */}
+              <input type="checkbox" id="c-voir-filtres" className="peer sr-only" aria-controls="filtres" autoComplete="off" />
               <label htmlFor="c-voir-filtres" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'cursor-pointer peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50', nbFiltres > 0 && 'border-primary bg-primary/10')}>
                 <SlidersHorizontal aria-hidden="true" />{`Filtres${nbFiltres ? ` (${nbFiltres})` : ''}`}
               </label>
@@ -182,7 +199,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
             toujours visible sur ordinateur. */}
         <label htmlFor="c-voir-filtres" aria-hidden="true" className="fond-filtres" />
         <div className="md:sticky md:top-20 md:w-64 md:shrink-0 md:rounded-2xl md:border md:bg-card">
-          <div id="filtres" aria-label="Filtres" role="group" className="hidden flex-col gap-5 p-4 md:flex">
+          <div id="filtres" aria-label="Filtres" role="group" tabIndex={-1} className="hidden flex-col gap-5 p-4 outline-none md:flex">
             <div className="-mb-2 flex items-center justify-between md:hidden">
               <p className="text-lg font-bold">Filtres</p>
               <label htmlFor="c-voir-filtres" className="grid size-11 cursor-pointer place-items-center rounded-lg hover:bg-accent">
