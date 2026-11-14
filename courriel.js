@@ -1,4 +1,4 @@
-// Envoi des e-mails. En production, au Postfix du serveur (SMTP_URL=smtp://127.0.0.1:25), qui les signe (DKIM) et les livre.
+// Envoi des e-mails. En production, au Postfix du serveur (SMTP_URL=smtp://127.0.0.1:25?ignoreTLS=true), qui les signe (DKIM) et les livre.
 // Sans SMTP_URL (développement, tests) : gardés en mémoire dans `envoyes` et résumés dans la console.
 import nodemailer from 'nodemailer';
 
