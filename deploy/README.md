@@ -43,12 +43,16 @@ Dans `/etc/postgresql/*/main/postgresql.conf`, gardez `listen_addresses = 'local
 ## 4. Le service
 
 ```bash
-sudo cp /srv/seconde-classe/deploy/seconde-classe.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now seconde-classe
+sudo cp /srv/seconde-classe/deploy/seconde-classe.service /etc/systemd/system/
+```
+
+Dans `/etc/systemd/system/seconde-classe.service`, mettez votre domaine dans `SITE_URL` (le site refuse de démarrer avec le domaine d'exemple : les liens des e-mails partiraient ailleurs) et remplacez `CONTACT_EMAIL` par l'adresse où l'on peut vous écrire : elle apparaît dans les pages légales et sous chaque décision de modération. Puis :
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now seconde-classe
 ```
 
 Vérification : `curl http://127.0.0.1:3000/sante` répond `ok`.
-
-Dans `seconde-classe.service`, remplacez `CONTACT_EMAIL` par l'adresse où l'on peut vous écrire : elle apparaît dans les pages légales et sous chaque décision de modération.
 
 ### Nommer un modérateur
 

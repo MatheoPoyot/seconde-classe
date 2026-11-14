@@ -160,7 +160,7 @@ function Confidentialite({ contact }: { contact: string | null }) {
       </Section>
       <Section titre="Combien de temps">
         <Liste>
-          <li>Votre compte et son contenu : tant que vous le gardez.</li>
+          <li>Votre compte et son contenu : tant que vous le gardez. Un compte jamais activé (lien de l’e-mail jamais ouvert) est effacé au bout de 30 jours.</li>
           <li>Quand vous supprimez votre compte : annonces, favoris, alertes et établissements sont effacés aussitôt. Vos messages restent chez la personne avec qui vous échangiez, signés « Membre supprimé ». Votre prénom et votre adresse e-mail sont gardés un an à part, puis effacés.</li>
           <li>Adresses IP et ports des publications : un an.</li>
           <li>Signalements : un an après leur traitement. Décisions de modération : <Trou>durée à définir</Trou>.</li>

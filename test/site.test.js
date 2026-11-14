@@ -759,4 +759,121 @@ if (!url) {
     assert.equal((await pia(`/alertes/${alerte.id}/supprimer`, form({}))).lieu, '/alertes');
     assert.equal(await compterOu('alertes', 'id = $1', [alerte.id]), 0);
   });
+
+  const jetonDuLien = (lien) => new URL(lien, 'http://x').searchParams.get('jeton');
+
+  test('revue : inscription, une adresse jamais activée ne garde pas le mot de passe du premier venu', async () => {
+    const pirate = visiteur(), clea = visiteur();
+    // quelqu'un inscrit l'adresse de Cléa avec son propre mot de passe, sans pouvoir l'activer
+    let depuis = envoyes.length;
+    await pirate('/compte/inscription', form({ prenom: 'Pirate', email: 'clea@exemple.fr', mdp: 'motdepassepirate', majeur: 'oui' }));
+    const lienPirate = lienRecu('clea@exemple.fr', '/compte/verifier', depuis);
+    // Cléa s'inscrit ensuite : le lien qu'elle reçoit active le compte avec son prénom et son mot de passe à elle
+    depuis = envoyes.length;
+    await clea('/compte/inscription', form({ prenom: 'Cléa', email: 'clea@exemple.fr', mdp: 'motdepasseclea1', majeur: 'oui' }));
+    const lienClea = lienRecu('clea@exemple.fr', '/compte/verifier', depuis);
+    assert.match(envoyes.at(-1).html, /Bienvenue Cléa !/);
+    const r = await clea('/compte/verifier', form({ jeton: jetonDuLien(lienClea) }));
+    assert.equal(r.lieu, '/compte?info=bienvenue');
+    assert.match((await clea('/compte')).page, /Bonjour Cléa !/);
+    assert.equal((await pirate('/compte/connexion', form({ email: 'clea@exemple.fr', mdp: 'motdepassepirate' }))).statut, 401, 'le mot de passe du premier venu ne marche pas');
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'clea@exemple.fr', mdp: 'motdepasseclea1' }))).statut, 303);
+    // l'ancien lien ne sert plus, et une inscription de plus ne touche pas à un compte activé
+    assert.equal((await pirate('/compte/verifier', form({ jeton: jetonDuLien(lienPirate) }))).statut, 400);
+    await pirate('/compte/inscription', form({ prenom: 'Pirate', email: 'clea@exemple.fr', mdp: 'motdepassepirate', majeur: 'oui' }));
+    assert.equal((await pirate('/compte/connexion', form({ email: 'clea@exemple.fr', mdp: 'motdepassepirate' }))).statut, 401);
+    // une adresse déguisée (liste, commentaire, nom) partirait vers la même boîte sous un autre nom : refusée
+    for (const email of ['clea@exemple.fr,1', 'clea@exemple.fr;x', 'x<clea@exemple.fr>', 'clea@exemple.fr(1)', '"clea"@exemple.fr']) {
+      assert.equal((await visiteur()('/compte/inscription', form({ prenom: 'Pirate', email, mdp: 'motdepassepirate', majeur: 'oui' }))).statut, 400, email);
+    }
+  });
+
+  test('revue : un nouveau mot de passe annule un changement d’adresse en attente', async () => {
+    const yan = visiteur(), voleur = visiteur();
+    await inscrire(yan, 'Yan', 'yan@exemple.fr', 'motdepasse1');
+    // quelqu'un qui connaît le mot de passe demande à changer l'adresse ; Yan, prévenu, choisit un nouveau mot de passe
+    await voleur('/compte/connexion', form({ email: 'yan@exemple.fr', mdp: 'motdepasse1' }));
+    let depuis = envoyes.length;
+    await voleur('/compte/email', form({ email: 'voleur@exemple.fr', mdp: 'motdepasse1' }));
+    const lien = lienRecu('voleur@exemple.fr', '/compte/confirmer-email', depuis);
+    depuis = envoyes.length;
+    await yan('/compte/oubli', form({ email: 'yan@exemple.fr' }));
+    const jeton = jetonDuLien(lienRecu('yan@exemple.fr', '/compte/nouveau-mot-de-passe', depuis));
+    assert.equal((await yan('/compte/nouveau-mot-de-passe', form({ jeton, mdp: 'nouveaumdp1' }))).lieu, '/compte?info=mdp-change');
+    const r = await voleur('/compte/confirmer-email', form({ jeton: jetonDuLien(lien) }));
+    assert.equal(r.statut, 400, 'le lien de changement d’adresse ne sert plus');
+    assert.equal(await compterOu('utilisateurs', `email = 'yan@exemple.fr'`), 1);
+  });
+
+  test('revue : les envois simultanés ne passent pas sous les limites', async () => {
+    const wil = visiteur(), force = visiteur();
+    await inscrire(wil, 'Wil', 'wil@exemple.fr', 'motdepasse1');
+    const essais = await Promise.all(Array.from({ length: 25 }, (_, i) => force('/compte/connexion', form({ email: 'wil@exemple.fr', mdp: `essai${i}` }))));
+    assert.equal(essais.filter((r) => r.statut === 401).length, 10, '10 essais par compte, même envoyés en même temps');
+    assert.equal(essais.filter((r) => r.statut === 429).length, 15);
+    // une connexion réussie n'entame pas la limite
+    for (let i = 0; i < 12; i++) assert.equal((await visiteur()('/compte/connexion', form({ email: 'ines@exemple.fr', mdp: 'motdepasse1' }))).statut, 303);
+    // les messages aussi : 30 en 10 minutes, même envoyés en même temps
+    const xav = visiteur();
+    await inscrire(xav, 'Xav', 'xav@exemple.fr', 'motdepasse1');
+    await wil('/donner', form({ mode: 'don', titre: 'Compas de Wil', categorie: 'geometrie', niveau: '6e', etat: 'Bon état', description: 'Complet.', ville: 'Nantes', remise: 'Devant le collège' }));
+    const compas = (await db.query(`SELECT id FROM annonces WHERE titre = 'Compas de Wil'`)).rows[0].id;
+    const conv = (await xav(`/annonces/${compas}/contacter`, form({ texte: 'Bonjour !' }))).lieu.match(/\d+/)[0];
+    await Promise.all(Array.from({ length: 40 }, (_, i) => xav(`/messages/${conv}`, form({ texte: `Message ${i}` }))));
+    assert.equal(await compterOu('messages', 'conversation_id = $1', [conv]), 30);
+  });
+
+  test('revue : modération, la photo masquée, la cloche et les comptes jamais activés', async () => {
+    const gus = visiteur(), rose = visiteur(), mod = visiteur(), anonyme = visiteur();
+    await inscrire(gus, 'Gus', 'gus@exemple.fr', 'motdepasse1');
+    await inscrire(rose, 'Rose', 'rose@exemple.fr', 'motdepasse1');
+    await inscrire(mod, 'Odile', 'odile@exemple.fr', 'motdepasse1');
+    await db.query(`UPDATE utilisateurs SET moderateur = true WHERE email = 'odile@exemple.fr'`);
+    await rose('/alertes', form({ recherche: 'cat=cartables' }));
+    const depot = new FormData();
+    for (const [k, val] of Object.entries({ mode: 'don', titre: 'Trousse de Gus', categorie: 'cartables', niveau: 'Primaire', etat: 'Bon état',
+      description: 'Rouge.', ville: 'Nantes', remise: 'Devant l’école' })) depot.append(k, val);
+    depot.append('photo', new Blob([await sharp({ create: { width: 40, height: 40, channels: 3, background: '#bb0000' } }).jpeg().toBuffer()], { type: 'image/jpeg' }), 'p.jpg');
+    await gus('/donner', depot);
+    const { id: trousse, vendeur_id: idGus } = (await db.query(`SELECT id, vendeur_id FROM annonces WHERE titre = 'Trousse de Gus'`)).rows[0];
+    assert.equal((await anonyme(`/annonces/${trousse}/photo`)).statut, 200);
+    assert.match((await rose('/')).page, /aria-label="Alertes, 1 nouvelle annonce"/);
+
+    // une annonce masquée : sa photo n'est plus servie qu'à son auteur et à la modération
+    await mod('/moderation/decisions', form({ cle: `annonce:${trousse}`, action: 'masquer', motif: 'contenu', explication: 'Photo sans rapport avec une fourniture.' }));
+    assert.equal((await anonyme(`/annonces/${trousse}/photo`)).statut, 404);
+    assert.equal((await rose(`/annonces/${trousse}/photo?taille=mini`)).statut, 404);
+    assert.equal((await gus(`/annonces/${trousse}/photo`)).statut, 200);
+    assert.equal((await mod(`/annonces/${trousse}/photo`)).statut, 200);
+    const decision = (await db.query(`SELECT id FROM decisions WHERE annonce_id = $1 AND action = 'masquer'`, [trousse])).rows[0].id;
+    await mod(`/moderation/decisions/${decision}/annuler`, form({}));
+    assert.match((await rose('/')).page, /aria-label="Alertes, 1 nouvelle annonce"/);
+
+    // vendeur suspendu : ses annonces ne comptent plus sous la cloche, ne partent pas dans le récapitulatif, et leur photo non plus
+    await mod('/moderation/decisions', form({ cle: `membre:${idGus}`, action: 'suspendre', motif: 'conditions', explication: 'Compte suspendu pour le test.' }));
+    assert.doesNotMatch((await rose('/')).page, /aria-label="Alertes, 1 nouvelle annonce"/);
+    assert.equal((await anonyme(`/annonces/${trousse}/photo`)).statut, 404);
+    const depuis = envoyes.length;
+    const { envoyerRecapitulatifs, purger } = await import('../server.js');
+    await envoyerRecapitulatifs();
+    assert.equal(envoyes.slice(depuis).filter((e) => e.a === 'rose@exemple.fr').length, 0);
+
+    // une décision sur un membre qui n'existe pas : page introuvable, pas une erreur
+    assert.equal((await mod('/moderation/decisions', form({ cle: 'membre:99999999', action: 'suspendre', explication: 'Membre inconnu, pour voir.' }))).statut, 404);
+    assert.equal((await mod('/moderation/decisions', form({ cle: 'membre:99999999999', action: 'classer' }))).lieu, '/moderation');
+
+    // l'accusé de réception d'un signalement ne reprend pas le nom tapé par le visiteur (il part vers une adresse non vérifiée)
+    const dico = (await db.query(`SELECT id FROM annonces WHERE titre = 'Dictionnaire de latin'`)).rows[0].id;
+    await anonyme(`/annonces/${dico}/signaler`, form({ motif: 'autre', texte: 'Une explication assez longue.', nom: 'Gagnez sur arnaque.example', email: 'tiers@exemple.fr', bonne_foi: 'oui' }));
+    for (let i = 0; i < 100 && !envoyes.some((e) => e.a === 'tiers@exemple.fr'); i++) await new Promise((ok) => setTimeout(ok, 20));
+    const accuse = envoyes.find((e) => e.a === 'tiers@exemple.fr');
+    assert.doesNotMatch(accuse.texte + accuse.html, /arnaque\.example/);
+
+    // purge : un compte jamais activé est effacé au bout de 30 jours, avec sa ligne du journal ; pas un compte activé
+    await visiteur()('/compte/inscription', form({ prenom: 'Fantôme', email: 'fantome@exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+    await db.query(`UPDATE utilisateurs SET cree_le = now() - interval '31 days' WHERE email IN ('fantome@exemple.fr', 'rose@exemple.fr')`);
+    await purger();
+    assert.equal(await compterOu('utilisateurs', `email = 'fantome@exemple.fr'`), 0);
+    assert.equal(await compterOu('utilisateurs', `email = 'rose@exemple.fr'`), 1);
+  });
 }

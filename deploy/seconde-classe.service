@@ -19,7 +19,8 @@ Environment=DATABASE_URL=postgresql://seconde@/seconde_classe?host=/var/run/post
 # L'adresse montrée dans les pages légales et sous chaque décision de modération (pour la contester).
 Environment=CONTACT_EMAIL=contact@exemple.fr
 # Les e-mails (lot 4) : le Postfix du serveur, l'adresse du site pour les liens, l'expéditeur.
-Environment=SMTP_URL=smtp://127.0.0.1:25
+# ignoreTLS : sur la machine elle-même, pas de chiffrement ; sinon l'envoi échoue sur le certificat auto-signé du Postfix de Debian.
+Environment=SMTP_URL=smtp://127.0.0.1:25?ignoreTLS=true
 Environment=SITE_URL=https://ton-domaine.fr
 Environment="EXPEDITEUR=Seconde Classe <ne-pas-repondre@ton-domaine.fr>"
 ExecStart=/usr/bin/node server.js

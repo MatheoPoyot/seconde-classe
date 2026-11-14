@@ -7,8 +7,10 @@ myorigin = ton-domaine.fr
 # N'écoute que la machine elle-même : personne d'autre ne peut s'en servir pour envoyer (pas de relais ouvert).
 # Le port 25 n'est pas ouvert dans le pare-feu.
 inet_interfaces = loopback-only
-inet_protocols = all
-mynetworks = 127.0.0.0/8 [::1]/128
+# IPv4 seulement : l'enregistrement SPF et le DNS inverse (README, étape 9) ne couvrent que l'adresse IPv4 du VPS ;
+# un envoi parti en IPv6 serait refusé par Gmail.
+inet_protocols = ipv4
+mynetworks = 127.0.0.0/8
 smtpd_relay_restrictions = permit_mynetworks, reject
 
 # Aucune réception d'e-mails : rien n'est livré sur ce serveur (les réponses passent par le renvoi du registraire).

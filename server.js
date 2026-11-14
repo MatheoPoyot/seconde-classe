@@ -37,6 +37,9 @@ const champ = (req, nom, max = 200) => texte(req.form.get(nom), max);
 // Une adresse interne au site, jamais « //ailleurs.fr » ni de caractère de contrôle.
 const sur = (s) => (typeof s === 'string' && /^\/(?![/\\])[^\0-\x1f\x7f]*$/.test(s) ? s : null);
 const sha = (s) => createHash('sha256').update(s).digest('hex');
+// Une seule adresse, sans rien qu'une messagerie lirait comme une liste ou un commentaire : « a@b.fr,1 » ou « x<a@b.fr> »
+// partiraient vers a@b.fr sous un autre nom, hors de la limite d'e-mails par adresse.
+const EMAIL = /^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+\.[^\s@,;:<>()[\]"\\]+$/;
 
 const INFOS = new Map(Object.entries({
   alerte: ['Alerte créée. Les nouvelles annonces qui correspondent apparaîtront sous la cloche, en haut de la page.'],
@@ -111,6 +114,14 @@ function noter(type, qui) {
   if (c && maintenant < c.fin) c.n++;
   else compteurs.set(cle, { n: 1, fin: maintenant + LIMITES[type][1] });
 }
+// Un essai de mot de passe est compté avant le calcul, puis décompté s'il est bon : comptés après, des essais envoyés
+// en même temps passeraient tous sous la limite.
+async function essayerMdp(mdp, stocke, cles) {
+  for (const [type, qui] of cles) noter(type, qui);
+  const correct = await verifierMdp(mdp, stocke);
+  if (correct) for (const [type, qui] of cles) { const c = compteurs.get(cleDe(type, qui)); if (c) c.n--; }
+  return correct;
+}
 
 // ——— Annonces et recherche ———
 
@@ -138,6 +149,9 @@ export function lireRecherche(p) {
   };
 }
 
+// Une annonce `a` masquée par la modération, ou dont le vendeur est suspendu : plus visible des autres membres.
+const CACHEE = '(a.masquee_le IS NOT NULL OR EXISTS (SELECT 1 FROM utilisateurs v WHERE v.id = a.vendeur_id AND v.suspendu_le IS NOT NULL))';
+
 // Les annonces vues par `moi` : distance à sa ville et favori en plus. Jamais la photo elle-même.
 function annoncesSql(r, moi) {
   let km = 'NULL::numeric';
@@ -150,8 +164,7 @@ function annoncesSql(r, moi) {
   const favori = moi ? `EXISTS (SELECT 1 FROM favoris f WHERE f.annonce_id = a.id AND f.utilisateur_id = ${r.$(moi.id)})` : 'false';
   return `SELECT a.id, a.vendeur_id, a.titre, a.mode, a.prix, a.categorie, a.niveau, a.etat, a.description, a.ville,
       a.remise, a.statut, a.recherche, a.uai, a.cree_le, extract(epoch FROM a.photo_maj)::bigint AS photo_v, ${km} AS km, ${favori} AS favori,
-      -- masquée par la modération, ou vendeur suspendu : plus visible des autres membres
-      (a.masquee_le IS NOT NULL OR EXISTS (SELECT 1 FROM utilisateurs v WHERE v.id = a.vendeur_id AND v.suspendu_le IS NOT NULL)) AS cachee
+      ${CACHEE} AS cachee
     FROM annonces a`;
 }
 
@@ -342,8 +355,9 @@ const consommerJeton = (jeton, usage) => (jetonValide(jeton) ? un(`UPDATE jetons
   WHERE u.id = j.utilisateur_id AND j.empreinte = $1 AND j.usage = $2 AND j.utilise_le IS NULL AND j.expire_le > now() AND u.supprime_le IS NULL
   RETURNING j.utilisateur_id, j.donnee`, [sha(jeton), usage]) : null);
 
-async function courrielVerification(u) {
-  const jeton = await creerJeton(u.id, 'verification');
+// `mdp` (empreinte) : le lien d'une inscription active le compte avec le prénom et le mot de passe de cette inscription-là.
+async function courrielVerification(u, mdp = null) {
+  const jeton = await creerJeton(u.id, 'verification', mdp && JSON.stringify({ prenom: u.prenom, mdp }));
   return envoyerCourriel({
     a: u.email, sujet: 'Activez votre compte Seconde Classe', titre: `Bienvenue ${u.prenom} !`,
     lignes: ['Il ne reste qu’une étape : ouvrez ce lien pour activer votre compte. Il est valable 48 heures.'],
@@ -437,7 +451,7 @@ const origine = (req) => `${req.protocol}://${req.get('host')}`;
 // Les annonces nouvelles des alertes actives de `u` (encore en ligne), pour la cloche de l'en-tête.
 const NOUVEAUTES = `(SELECT count(DISTINCT ar.annonce_id)::int FROM alertes_resultats ar
   JOIN alertes al ON al.id = ar.alerte_id JOIN annonces a ON a.id = ar.annonce_id
-  WHERE al.utilisateur_id = u.id AND al.active AND NOT ar.vu AND a.statut <> 'terminee' AND a.masquee_le IS NULL)`;
+  WHERE al.utilisateur_id = u.id AND al.active AND NOT ar.vu AND a.statut <> 'terminee' AND NOT ${CACHEE})`;
 
 // Ce qu'une carte d'annonce montre : jamais le lieu de remise, l'établissement ni l'identifiant du vendeur.
 const pourCarte = (a, moi) => ({
@@ -464,6 +478,12 @@ export async function purger() {
   await db.query(`DELETE FROM signalements WHERE traite_le < now() - interval '1 year'`);
   await db.query(`DELETE FROM alertes_resultats WHERE vu AND trouve_le < now() - interval '90 days'`);
   await db.query(`DELETE FROM jetons WHERE expire_le < now() - interval '7 days'`);
+  // Un compte jamais activé au bout de 30 jours : l'adresse est peut-être celle d'un tiers, qui n'a rien demandé.
+  // Il n'a rien pu publier ; sa ligne du journal part avec lui (une décision de modération le garderait).
+  await db.query(`WITH vieux AS (SELECT u.id FROM utilisateurs u WHERE u.email_verifie_le IS NULL AND u.supprime_le IS NULL
+      AND u.cree_le < now() - interval '30 days' AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.cible_id = u.id)),
+    journal AS (DELETE FROM journal_identification WHERE utilisateur_id IN (SELECT id FROM vieux))
+    DELETE FROM utilisateurs WHERE id IN (SELECT id FROM vieux)`);
   await db.query('DELETE FROM sessions WHERE expire_le < now()');
 }
 
@@ -569,11 +589,12 @@ app.get('/annonces/:id', async (req, res) => {
 
 app.get('/annonces/:id/photo', async (req, res) => {
   const mini = req.query.taille === 'mini';
-  const p = await un(`SELECT CASE WHEN $2 THEN coalesce(photo_mini, photo) ELSE photo END AS donnees, photo_type
-    FROM annonces WHERE id = $1 AND photo IS NOT NULL`, [req.params.id, mini]);
-  if (!p) return res.sendStatus(404);
-  // l'adresse change avec la photo (?v=…), elle peut donc rester en cache
-  res.set('Cache-Control', 'public, max-age=31536000, immutable').type(p.photo_type).send(p.donnees);
+  const p = await un(`SELECT CASE WHEN $2 THEN coalesce(a.photo_mini, a.photo) ELSE a.photo END AS donnees, a.photo_type, a.vendeur_id, ${CACHEE} AS cachee
+    FROM annonces a WHERE a.id = $1 AND a.photo IS NOT NULL`, [req.params.id, mini]);
+  // comme l'annonce : masquée, sa photo ne va plus qu'au vendeur et aux modérateurs
+  if (!p || (p.cachee && p.vendeur_id !== req.moi?.id && !req.moi?.moderateur)) return res.sendStatus(404);
+  // l'adresse change avec la photo (?v=…), elle peut donc rester en cache (sauf masquée)
+  res.set('Cache-Control', p.cachee ? 'private, no-store' : 'public, max-age=31536000, immutable').type(p.photo_type).send(p.donnees);
 });
 
 app.post('/annonces/:id/favori', connecte, async (req, res) => {
@@ -633,11 +654,11 @@ app.post('/annonces/:id/contacter', connecte, async (req, res) => {
   if (!contenu) return res.redirect(303, `/annonces/${a.id}`);
   if (await bloques(req.moi.id, a.vendeur_id)) return res.redirect(303, `/annonces/${a.id}?info=injoignable`);
   if (limite('message', req.moi.id)) return res.redirect(303, `/annonces/${a.id}?info=trop`);
+  noter('message', req.moi.id); // compté avant d'attendre la base : des envois simultanés ne passent pas tous
   const { id } = await un(`INSERT INTO conversations (annonce_id, acheteur_id, vendeur_id, titre_annonce) VALUES ($1, $2, $3, $4)
     ON CONFLICT (annonce_id, acheteur_id) DO UPDATE SET maj_le = now() RETURNING id`, [a.id, req.moi.id, a.vendeur_id, a.titre]);
   await envoyer(id, req.moi.id, contenu);
   await tracer(req, 'message', `conversation:${id}`);
-  noter('message', req.moi.id);
   res.redirect(303, `/messages/${id}#fin`);
   await notifierMessage(id, req.moi.id);
 });
@@ -674,21 +695,22 @@ app.post('/annonces/:id/signaler', async (req, res) => {
     if (!motif) e.motif = 'Choisissez un motif.';
     if (v.texte.length < 10) e.texte = 'Expliquez en quelques mots pourquoi cette annonce pose problème.';
     if (!v.nom) e.nom = 'Indiquez votre nom.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) e.email = 'Indiquez une adresse e-mail valide, pour que nous puissions vous répondre.';
+    if (!EMAIL.test(v.email)) e.email = 'Indiquez une adresse e-mail valide, pour que nous puissions vous répondre.';
     if (!v.bonne_foi) e.bonne_foi = 'Cochez cette case pour envoyer le signalement.';
     if (Object.keys(e).length) return pageSignaler(req, res, a, v, e, 400);
   }
+  noter('signalement', qui);
   const { rows } = await db.query(`INSERT INTO signalements (type, annonce_id, cible_id, auteur_id, motif, texte, contact, extrait)
     VALUES ('annonce', $1, $2, $3, $4, $5, $6, $7) ON CONFLICT (annonce_id, auteur_id) DO NOTHING RETURNING id`,
   [a.id, a.vendeur_id, req.moi?.id ?? null, motif, v.texte, req.moi ? null : `${v.nom} <${v.email}>`, `${a.titre}\n\n${a.description}`]);
   if (rows.length) await tracer(req, 'signalement', `signalement:${rows[0].id}`);
-  noter('signalement', qui);
   res.redirect(303, `/annonces/${a.id}?info=signalement`);
   // accusé de réception pour un visiteur (DSA, art. 16) ; un membre le voit sur la page
   if (!req.moi && rows.length && !limite('courrielCompte', v.email)) {
     noter('courrielCompte', v.email);
     await envoyerCourriel({
-      a: v.email, sujet: 'Votre signalement est bien reçu', titre: `Bonjour ${v.nom},`,
+      // sans le nom tapé : l'adresse n'est pas vérifiée, personne ne doit pouvoir lui faire écrire ce qu'il veut
+      a: v.email, sujet: 'Votre signalement est bien reçu', titre: 'Bonjour,',
       lignes: [`Nous avons bien reçu votre signalement de l’annonce « ${a.titre} ». Nous l’examinons, et vous écrirons quand une décision sera prise.`],
       fin: ['Merci de nous aider à garder Seconde Classe sûr pour les familles.'],
     });
@@ -823,7 +845,7 @@ export async function envoyerRecapitulatifs() {
     FROM alertes_resultats ar JOIN alertes al ON al.id = ar.alerte_id JOIN utilisateurs u ON u.id = al.utilisateur_id
       JOIN annonces a ON a.id = ar.annonce_id
     WHERE NOT ar.envoye AND NOT ar.vu AND al.active AND u.courriel_alertes AND u.email IS NOT NULL AND u.email_verifie_le IS NOT NULL
-      AND u.suspendu_le IS NULL AND a.statut <> 'terminee' AND a.masquee_le IS NULL
+      AND u.suspendu_le IS NULL AND a.statut <> 'terminee' AND NOT ${CACHEE}
     ORDER BY u.id, a.cree_le DESC`);
   const parMembre = Map.groupBy(lignes, (l) => l.uid);
   let envois = 0;
@@ -898,12 +920,13 @@ app.post('/donner', connecte, async (req, res) => {
     uai: champ(req, 'uai', 8),
   };
   const etablissements = await mesEtablissements(req.moi.id);
+  const trop = () => pageDonner(req, res, f, { general: 'Vous avez déposé beaucoup d’annonces aujourd’hui. Réessayez demain.' }, 429, false, etablissements);
   if (f.id) {
     const existe = await un('SELECT extract(epoch FROM photo_maj)::bigint AS photo_v FROM annonces WHERE id = $1 AND vendeur_id = $2', [f.id, req.moi.id]);
     if (!existe) return pasTrouve(req, res);
     f.photo_v = existe.photo_v;
   } else if (limite('annonce', req.moi.id)) {
-    return pageDonner(req, res, f, { general: 'Vous avez déposé beaucoup d’annonces aujourd’hui. Réessayez demain.' }, 429, false, etablissements);
+    return trop();
   }
   const e = {};
   const prix = Math.round(Number(f.prix.replace(',', '.')) * 100) / 100;
@@ -939,13 +962,15 @@ app.post('/donner', connecte, async (req, res) => {
     await tracer(req, 'modification', `annonce:${f.id}`);
     await rapprocher(f.id);
   } else {
+    // revérifié au moment d'enregistrer (la photo et la ville ont pris du temps) : des dépôts simultanés ne passent pas tous
+    if (limite('annonce', req.moi.id)) return trop();
+    noter('annonce', req.moi.id);
     const { id } = await un(`INSERT INTO annonces (vendeur_id, titre, mode, prix, categorie, niveau, etat, description, ville, lat, lon, remise,
         recherche, photo, photo_mini, photo_type, photo_maj, uai)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
         CASE WHEN $14::bytea IS NULL THEN NULL ELSE now() END, $17) RETURNING id`, valeurs);
     await tracer(req, 'annonce', `annonce:${id}`);
     await rapprocher(id);
-    noter('annonce', req.moi.id);
   }
   res.redirect(303, `/donner/mes?info=${f.id ? 'modifiee' : 'publiee'}`);
 });
@@ -1018,9 +1043,9 @@ app.post('/messages/:id', connecte, async (req, res) => {
   if (!contenu) return res.redirect(303, `/messages/${conv.id}?info=vide#fin`);
   if (conv.partie || await bloques(req.moi.id, conv.autre)) return res.redirect(303, `/messages/${conv.id}?info=ferme#fin`);
   if (limite('message', req.moi.id)) return res.redirect(303, `/messages/${conv.id}?info=trop#fin`);
+  noter('message', req.moi.id);
   await envoyer(conv.id, req.moi.id, contenu);
   await tracer(req, 'message', `conversation:${conv.id}`);
-  noter('message', req.moi.id);
   res.redirect(303, `/messages/${conv.id}#fin`);
   await notifierMessage(conv.id, req.moi.id);
 });
@@ -1046,6 +1071,7 @@ app.post('/messages/:id/signaler', connecte, async (req, res) => {
   const motif = parmi(req.form.get('motif'), MOTIFS_MEMBRE.map(([id]) => id));
   if (!motif) return res.redirect(303, `/messages/${conv.id}`);
   if (limite('signalement', req.moi.id)) return res.redirect(303, `/messages/${conv.id}?info=trop`);
+  noter('signalement', req.moi.id);
   const derniers = await q(`SELECT u.prenom, m.texte, m.cree_le FROM messages m JOIN utilisateurs u ON u.id = m.auteur_id
     WHERE m.conversation_id = $1 ORDER BY m.id DESC LIMIT 20`, [conv.id]);
   const extrait = derniers.reverse().map((m) => `${m.prenom} (${m.cree_le.toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}) : ${m.texte}`).join('\n');
@@ -1053,7 +1079,6 @@ app.post('/messages/:id/signaler', connecte, async (req, res) => {
     VALUES ('membre', $1, $2, $3, $4, $5, $6) ON CONFLICT (conversation_id, auteur_id) WHERE type = 'membre' DO NOTHING RETURNING id`,
   [conv.autre, conv.id, req.moi.id, motif, champ(req, 'texte', 1000), extrait]);
   if (rows.length) await tracer(req, 'signalement', `signalement:${rows[0].id}`);
-  noter('signalement', req.moi.id);
   res.redirect(303, `/messages/${conv.id}?info=signalement-membre`);
 });
 
@@ -1135,7 +1160,7 @@ app.get('/etablissements/:uai', async (req, res) => {
   const moi = req.moi;
   const e = await un(`SELECT e.*,
       (SELECT count(*)::int FROM membres_etablissements m WHERE m.uai = e.uai) AS familles,
-      (SELECT count(*)::int FROM annonces a WHERE a.uai = e.uai AND a.statut <> 'terminee' AND a.masquee_le IS NULL) AS en_cours,
+      (SELECT count(*)::int FROM annonces a WHERE a.uai = e.uai AND a.statut <> 'terminee' AND NOT ${CACHEE}) AS en_cours,
       EXISTS (SELECT 1 FROM membres_etablissements m WHERE m.uai = e.uai AND m.utilisateur_id = $2) AS membre
     FROM etablissements e WHERE e.uai = $1`, [req.params.uai, moi?.id ?? 0]);
   if (!e) return pasTrouve(req, res);
@@ -1217,31 +1242,39 @@ app.post('/compte/inscription', async (req, res) => {
   noter('inscription', ip);
   const erreurs = {};
   if (!valeurs.prenom) erreurs.prenom = 'Indiquez votre prénom.';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valeurs.email)) erreurs.email = 'Indiquez une adresse e-mail valide.';
+  if (!EMAIL.test(valeurs.email)) erreurs.email = 'Indiquez une adresse e-mail valide.';
   if (mdp.length < 8 || mdp.length > 200) erreurs.mdp = 'Indiquez un mot de passe de 8 à 200 caractères.';
   if (!valeurs.majeur) erreurs.majeur = 'Seuls les adultes peuvent créer un compte. Un parent peut publier pour son enfant.';
   if (Object.keys(erreurs).length) return pageConnexion(req, res, { inscription: true, v: valeurs, erreurs, suite, statut: 400 });
   // Nouvelle adresse : compte créé, à activer par le lien reçu. Adresse connue : son titulaire est prévenu, rien n'est créé.
   // La réponse est la même dans les deux cas : on ne devine pas qui est inscrit.
+  const empreinte = await hacherMdp(mdp);
   const u = await un(`INSERT INTO utilisateurs (prenom, email, mdp, majeur_declare_le) VALUES ($1, $2, $3, now())
-    ON CONFLICT (email) DO NOTHING RETURNING id, prenom, email`, [valeurs.prenom, valeurs.email, await hacherMdp(mdp)]);
+    ON CONFLICT (email) DO NOTHING RETURNING id, prenom, email`, [valeurs.prenom, valeurs.email, empreinte]);
   if (u) {
     await tracer(req, 'inscription', `compte:${u.id}`, u.id);
-    await courrielVerification(u);
+    await courrielVerification(u, empreinte);
     noter('courrielCompte', u.email);
   } else {
-    await prevenirAdresseConnue(valeurs.email);
+    await prevenirAdresseConnue(req, valeurs, empreinte);
   }
   pageBoite(req, res, valeurs.email);
 });
 
 // Quelqu'un s'inscrit avec une adresse déjà connue : son titulaire reçoit un nouveau lien (compte pas encore activé)
 // ou un avertissement (compte actif).
-async function prevenirAdresseConnue(email) {
+async function prevenirAdresseConnue(req, { email, prenom }, empreinte) {
   const u = await un('SELECT id, prenom, email, email_verifie_le FROM utilisateurs WHERE email = $1', [email]);
   if (!u || limite('courrielCompte', email)) return;
   noter('courrielCompte', email);
-  if (!u.email_verifie_le) return courrielVerification(u);
+  if (!u.email_verifie_le) {
+    // Jamais activé : cette inscription remplace la précédente. Sinon le premier venu choisirait le mot de passe
+    // du compte que le vrai titulaire de l'adresse activera plus tard.
+    await db.query('UPDATE utilisateurs SET prenom = $2, mdp = $3, majeur_declare_le = now(), cree_le = now() WHERE id = $1 AND email_verifie_le IS NULL',
+      [u.id, prenom, empreinte]);
+    await tracer(req, 'inscription', `compte:${u.id}`, u.id);
+    return courrielVerification({ ...u, prenom }, empreinte);
+  }
   await envoyerCourriel({
     a: email, sujet: 'Votre adresse est déjà inscrite sur Seconde Classe', titre: `Bonjour ${u.prenom},`,
     lignes: ['Quelqu’un, peut-être vous, a voulu créer un compte Seconde Classe avec cette adresse. Elle en a déjà un : aucun nouveau compte n’a été créé.'],
@@ -1274,7 +1307,13 @@ app.get('/compte/verifier', async (req, res) => {
 app.post('/compte/verifier', async (req, res) => {
   const j = await consommerJeton(req.form.get('jeton'), 'verification');
   if (!j) return rendre(req, res, { titre: 'Activer mon compte', courant: 'compte', statut: 400, vue: 'liens', props: { mode: 'verifier', jeton: null } });
-  await db.query('UPDATE utilisateurs SET email_verifie_le = coalesce(email_verifie_le, now()) WHERE id = $1', [j.utilisateur_id]);
+  // le prénom et le mot de passe de l'inscription d'où vient ce lien, tant que le compte n'est pas activé
+  const { prenom = null, mdp = null } = j.donnee ? JSON.parse(j.donnee) : {};
+  await db.query(`UPDATE utilisateurs SET email_verifie_le = coalesce(email_verifie_le, now()),
+      prenom = CASE WHEN email_verifie_le IS NULL THEN coalesce($2, prenom) ELSE prenom END,
+      mdp = CASE WHEN email_verifie_le IS NULL THEN coalesce($3, mdp) ELSE mdp END WHERE id = $1`, [j.utilisateur_id, prenom, mdp]);
+  // les liens des autres inscriptions faites avec cette adresse ne servent plus
+  await db.query(`UPDATE jetons SET utilise_le = now() WHERE utilisateur_id = $1 AND usage = 'verification' AND utilise_le IS NULL`, [j.utilisateur_id]);
   await ouvrirSession(req, res, j.utilisateur_id);
   res.redirect(303, '/compte?info=bienvenue');
 });
@@ -1283,15 +1322,14 @@ app.post('/compte/connexion', async (req, res) => {
   const valeurs = { email: champ(req, 'email').toLowerCase() };
   const suite = sur(req.form.get('suite')) ?? '/';
   const ip = reseau(req.ip);
+  const u = await un('SELECT id, mdp, suspendu_le, email_verifie_le FROM utilisateurs WHERE email = $1', [valeurs.email]);
+  // la limite est vérifiée juste avant l'essai, sans attente entre les deux
   if (limite('connexionIp', ip) || limite('connexionCompte', valeurs.email)) {
     return pageConnexion(req, res, { v: valeurs, suite, statut: 429, erreurs: { general: 'Trop de tentatives. Réessayez dans un quart d’heure.' } });
   }
-  const u = await un('SELECT id, mdp, suspendu_le, email_verifie_le FROM utilisateurs WHERE email = $1', [valeurs.email]);
-  const correct = await verifierMdp(String(req.form.get('mdp') ?? ''), u?.mdp ?? FACTICE);
+  // une réussite sur un autre compte ne remet jamais ces compteurs à zéro
+  const correct = await essayerMdp(String(req.form.get('mdp') ?? ''), u?.mdp ?? FACTICE, [['connexionIp', ip], ['connexionCompte', valeurs.email]]);
   if (!u || !correct) {
-    // une réussite sur un autre compte ne remet jamais ces compteurs à zéro
-    noter('connexionIp', ip);
-    noter('connexionCompte', valeurs.email);
     return pageConnexion(req, res, { v: valeurs, suite, statut: 401, erreurs: { general: 'Adresse e-mail ou mot de passe incorrect.' } });
   }
   compteurs.delete(cleDe('connexionCompte', valeurs.email));
@@ -1337,11 +1375,12 @@ const masquer = (email) => email.replace(/^(.).*(@.*)$/, '$1***$2');
 const mdpValide = (mdp) => mdp.length >= 8 && mdp.length <= 200;
 
 // Nouveau mot de passe : les autres appareils sont déconnectés (sauf la session `garder`), les liens « mot de passe oublié »
-// encore valables sont annulés, et un e-mail prévient le titulaire.
+// et « nouvelle adresse » encore valables sont annulés (qui connaissait l'ancien mot de passe a pu les demander),
+// et un e-mail prévient le titulaire.
 async function changerMotDePasse(id, mdp, garder = null) {
   const u = await un('UPDATE utilisateurs SET mdp = $2 WHERE id = $1 RETURNING prenom, email', [id, await hacherMdp(mdp)]);
   await db.query('DELETE FROM sessions WHERE utilisateur_id = $1 AND jeton IS DISTINCT FROM $2', [id, garder]);
-  await db.query(`UPDATE jetons SET utilise_le = now() WHERE utilisateur_id = $1 AND usage = 'mdp' AND utilise_le IS NULL`, [id]);
+  await db.query(`UPDATE jetons SET utilise_le = now() WHERE utilisateur_id = $1 AND usage IN ('mdp', 'email') AND utilise_le IS NULL`, [id]);
   await envoyerCourriel({
     a: u.email, sujet: 'Votre mot de passe a été changé', titre: `Bonjour ${u.prenom},`,
     lignes: ['Le mot de passe de votre compte Seconde Classe vient d’être changé, et vos autres appareils ont été déconnectés.'],
@@ -1402,8 +1441,7 @@ async function verifierMdpActuel(req, res, champMdp, cleErreur) {
     await pageCompte(req, res, valeurs, { [cleErreur]: 'Trop de tentatives. Réessayez dans un quart d’heure.' }, 429);
     return null;
   }
-  if (!(await verifierMdp(String(req.form.get(champMdp) ?? ''), u.mdp))) {
-    noter('connexionCompte', u.email);
+  if (!(await essayerMdp(String(req.form.get(champMdp) ?? ''), u.mdp, [['connexionCompte', u.email]]))) {
     await pageCompte(req, res, valeurs, { [cleErreur]: 'Mot de passe incorrect.' }, 400);
     return null;
   }
@@ -1424,7 +1462,7 @@ app.post('/compte/email', connecte, async (req, res) => {
   const u = await verifierMdpActuel(req, res, 'mdp', 'mdpEmail');
   if (!u) return;
   const nouvelle = champ(req, 'email').toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nouvelle)) return pageCompte(req, res, u.valeurs, { emailNouveau: 'Indiquez une adresse e-mail valide.' }, 400);
+  if (!EMAIL.test(nouvelle)) return pageCompte(req, res, u.valeurs, { emailNouveau: 'Indiquez une adresse e-mail valide.' }, 400);
   if (nouvelle === u.email) return pageCompte(req, res, u.valeurs, { emailNouveau: 'C’est déjà l’adresse de votre compte.' }, 400);
   if (!limite('courrielCompte', nouvelle)) {
     noter('courrielCompte', nouvelle);
@@ -1501,8 +1539,7 @@ app.post('/compte/supprimer', connecte, async (req, res) => {
   if (limite('connexionCompte', u.email)) {
     return pageCompte(req, res, valeurs, { mdpSuppression: 'Trop de tentatives. Réessayez dans un quart d’heure.' }, 429);
   }
-  if (!(await verifierMdp(String(req.form.get('mdp') ?? ''), u.mdp))) {
-    noter('connexionCompte', u.email);
+  if (!(await essayerMdp(String(req.form.get('mdp') ?? ''), u.mdp, [['connexionCompte', u.email]]))) {
     return pageCompte(req, res, valeurs, { mdpSuppression: 'Mot de passe incorrect.' }, 400);
   }
   await anonymiser(req.moi.id);
@@ -1627,12 +1664,13 @@ app.post('/moderation/decisions', moderation, async (req, res) => {
   const [type, id] = String(req.form.get('cle') ?? '').split(':');
   const n = Number(id);
   const action = parmi(req.form.get('action'), type === 'annonce' ? ['masquer', 'suspendre', 'classer'] : ['suspendre', 'classer']);
-  if (!action || !['annonce', 'membre'].includes(type) || !Number.isInteger(n)) return res.redirect(303, '/moderation');
+  if (!action || !['annonce', 'membre'].includes(type) || !/^\d{1,9}$/.test(id)) return res.redirect(303, '/moderation');
   const motif = parmi(req.form.get('motif'), MOTIFS_DECISION.map(([m]) => m)) ?? 'conditions';
   const explication = champ(req, 'explication', 2000);
   if (action !== 'classer' && explication.length < 10) return res.redirect(303, '/moderation?info=explication');
   const annonce = type === 'annonce' ? await un('SELECT id, vendeur_id, titre FROM annonces WHERE id = $1', [n]) : null;
   if (type === 'annonce' && !annonce) return pasTrouve(req, res);
+  if (type === 'membre' && !(await un('SELECT 1 FROM utilisateurs WHERE id = $1', [n]))) return pasTrouve(req, res);
   const cible = annonce?.vendeur_id ?? n;
   if (cible === req.moi.id) return res.redirect(303, '/moderation?info=soi-meme');
   await transaction(async (c) => {
