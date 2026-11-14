@@ -394,7 +394,11 @@ app.use('/assets', express.static(fileURLToPath(new URL('client/assets', dist)),
 const enNavigation = (req) => req.get('x-navigation') === '1';
 app.use((req, res, next) => {
   res.vary('X-Navigation');
-  if (enNavigation(req)) res.redirect = (a, b) => res.set('X-Navigation', '1').json({ redirection: typeof a === 'number' ? b : a });
+  if (enNavigation(req)) {
+    // lues une fois par le front : un cache qui ignore Vary ne servira jamais ces données à la place de la page
+    res.set('Cache-Control', 'no-store');
+    res.redirect = (a, b) => res.set('X-Navigation', '1').json({ redirection: typeof a === 'number' ? b : a });
+  }
   next();
 });
 
