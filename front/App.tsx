@@ -35,6 +35,9 @@ const VUES: Record<string, ComponentType<any>> = {
   etablissement: Etablissement,
 };
 
+// Le titre de l'onglet : au rendu serveur, et à chaque navigation sans rechargement.
+export const titreDocument = (titre?: string) => (titre ? `${titre} · Seconde Classe` : 'Seconde Classe');
+
 export type Donnees = { vue: string; props: Record<string, unknown>; moi: Moi | null; courant: Courant; maintenant: number; nonce: string };
 
 export function App({ vue, props, moi, courant, maintenant }: Donnees) {

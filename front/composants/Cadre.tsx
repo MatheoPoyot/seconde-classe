@@ -80,7 +80,7 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
 
       <main id="contenu" tabIndex={-1} className="flex-1 pb-24 outline-none md:pb-12 print:pb-0">{children}</main>
 
-      <footer className="mb-20 border-t bg-card md:mb-0 print:hidden">
+      <footer id="pied" className="mb-20 border-t bg-card md:mb-0 print:hidden">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-4 py-8 sm:px-6 md:flex-row md:items-center md:justify-between">
           <div>
             <p className="font-manuscrit text-lg text-primary">Seconde Classe</p>
@@ -97,7 +97,7 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
         </div>
       </footer>
 
-      <nav aria-label="Navigation principale" className="fixed inset-x-0 bottom-0 z-40 border-t bg-card pb-[env(safe-area-inset-bottom)] md:hidden print:hidden">
+      <nav id="onglets" aria-label="Navigation principale" className="fixed inset-x-0 bottom-0 z-40 border-t bg-card pb-[env(safe-area-inset-bottom)] md:hidden print:hidden">
         <ul className="grid grid-cols-4">
           {onglets.map(({ c, href, texte, Icone }) => (
             <li key={c}>

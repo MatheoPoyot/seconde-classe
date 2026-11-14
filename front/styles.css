@@ -131,6 +131,90 @@
   -webkit-box-decoration-break: clone;
 }
 
+/* Navigation sans rechargement (front/navigation.ts) : barre de chargement en haut, avis d'échec, titre qui reçoit le focus. */
+@keyframes chargement {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+html.navigation-en-cours::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  width: 40%;
+  height: 3px;
+  background: var(--primary);
+  animation: chargement 900ms ease-in-out infinite;
+}
+form[aria-busy] :is(button, [type='submit']) {
+  opacity: 0.6;
+  pointer-events: none;
+}
+#contenu h1:focus {
+  outline: none;
+}
+.avis-navigation {
+  position: fixed;
+  inset-inline: 1rem;
+  bottom: calc(5rem + env(safe-area-inset-bottom));
+  z-index: 60;
+  margin-inline: auto;
+  max-width: 28rem;
+  border-radius: 0.75rem;
+  background: var(--destructive);
+  padding: 0.75rem 1rem;
+  color: white;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
+}
+@media (min-width: 48rem) {
+  .avis-navigation { bottom: 1.5rem; }
+}
+
+/* Téléphone : les filtres de Chercher montent du bas quand la case « Filtres » est cochée (CSS seul, marche sans JavaScript). */
+.fond-filtres {
+  display: none;
+}
+@media (max-width: 47.99rem) {
+  :root:has(#c-voir-filtres:checked) {
+    overflow: hidden;
+  }
+  :root:has(#c-voir-filtres:checked) .fond-filtres {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgb(0 0 0 / 0.4);
+  }
+  :root:has(#c-voir-filtres:checked) #filtres {
+    display: flex;
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 50;
+    max-height: 85dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-top: 1px solid var(--border);
+    border-radius: 1rem 1rem 0 0;
+    background: var(--card);
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 24px rgb(0 0 0 / 0.15);
+  }
+  /* Une conversation ouverte occupe tout l'écran : ni pied de page ni onglets, la zone d'écriture reste en bas. */
+  :root:has([data-conversation]) :is(#pied, #onglets) {
+    display: none;
+  }
+  :root:has([data-conversation]) #contenu {
+    padding-bottom: 0;
+  }
+  /* Fiche d'annonce : le pied de page se termine au-dessus de la barre d'actions, posée sur les onglets. */
+  :root:has([data-barre-actions]) #pied {
+    margin-bottom: calc(9.5rem + env(safe-area-inset-bottom));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,4 +1,4 @@
-import { ArrowLeft, Ban, Flag, MessageCircle, Search, Send, ShieldCheck, Star, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Ban, ChevronDown, Ellipsis, Flag, MessageCircle, Search, Send, ShieldCheck, Star, TriangleAlert } from 'lucide-react';
 import { risques, urlPhoto } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -65,65 +65,71 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
           ))}
         </nav>
 
-        <section aria-label="Conversation" className={cn('min-w-0 flex-col overflow-hidden rounded-2xl border bg-card', ouverte ? 'flex' : 'hidden md:flex')}>
-          <header className="flex items-center gap-3 border-b p-3 sm:p-4">
+        <section aria-label="Conversation" {...(ouverte && { 'data-conversation': '' })}
+          className={cn('min-w-0 flex-col rounded-2xl border bg-card md:overflow-hidden', ouverte ? 'flex max-md:-mx-4 max-md:-mt-6 max-md:rounded-none max-md:border-0' : 'hidden md:flex')}>
+          {/* sans JavaScript, le menu déplié dépasse l'écran : l'en-tête défile alors avec la page, pour atteindre le bas du menu */}
+          <header className="flex flex-wrap items-center gap-2 border-b bg-card p-2 sm:gap-3 sm:p-4 max-md:sticky max-md:top-16 max-md:z-20 max-md:has-[details[open]]:static">
             <a href="/messages" aria-label="Toutes les conversations" className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-accent md:hidden">
               <ArrowLeft className="size-5" aria-hidden="true" />
             </a>
             <Vignette c={conv} className="hidden sm:grid" />
             <div className="min-w-0 flex-1">
-              <h2 className="text-lg font-bold">{conv.avec}</h2>
+              <h2 className="truncate text-lg font-bold">{conv.avec}</h2>
               {conv.annonce_id != null
                 ? <a href={`/annonces/${conv.annonce_id}`} className="block truncate text-bleu underline-offset-4 hover:underline">{conv.titre}</a>
                 : <p className="truncate text-sm text-muted-foreground">{conv.titre ? `${conv.titre} (annonce retirée)` : 'Annonce supprimée'}</p>}
             </div>
-            {conv.annonce_id != null && <Prix mode={conv.mode} prix={conv.prix} className="shrink-0" />}
-          </header>
-
-          <div className="flex flex-col gap-4 p-3 sm:p-5">
-            <p className="flex items-start gap-2 rounded-xl bg-primary/5 p-3 text-sm text-primary">
-              <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              Retrouvez-vous dans un lieu public, ne donnez ni votre adresse ni votre numéro, et ne payez jamais à l’avance.
-            </p>
-            {!conv.avec_supprime && (
-              <div className="flex flex-col gap-2 sm:flex-row">
-                {conv.signale ? (
-                  <p className="flex min-h-11 items-center gap-2 text-sm text-muted-foreground"><Flag className="size-4" aria-hidden="true" />Vous avez signalé cette conversation.</p>
-                ) : (
-                  <Repli variante="ghost" className="sm:w-auto" titre={`Signaler ${conv.avec}`} description="Les derniers messages de la conversation sont transmis à la modération."
-                    declencheur={<><Flag aria-hidden="true" />{`Signaler ${conv.avec}`}</>}>
-                    <form method="post" action={`/messages/${conv.id}/signaler`} className="flex flex-col gap-4">
-                      <Selecteur label="Motif" name="motif" id="c-motif-membre" options={motifs} />
-                      <Champ label="Précisions (facultatif)" name="texte" id="c-texte-signalement" multiligne rows={3} maxLength={1000} />
-                      <Button type="submit" variant="destructive">Envoyer le signalement</Button>
-                    </form>
-                  </Repli>
-                )}
-                {conv.je_bloque ? (
-                  <form method="post" action={`/messages/${conv.id}/debloquer`}>
-                    <Button type="submit" variant="ghost" className="w-full sm:w-auto"><Ban aria-hidden="true" />{`Débloquer ${conv.avec}`}</Button>
-                  </form>
-                ) : (
-                  <Repli variante="ghost" className="sm:w-auto" titre={`Bloquer ${conv.avec} ?`}
-                    description={`${conv.avec} ne pourra plus vous écrire ni vous contacter pour vos annonces. Vous pourrez débloquer ce membre ici.`}
-                    declencheur={<><Ban aria-hidden="true" />{`Bloquer ${conv.avec}`}</>}>
-                    <form method="post" action={`/messages/${conv.id}/bloquer`}>
-                      <Button type="submit" variant="destructive" className="w-full">{`Bloquer ${conv.avec}`}</Button>
-                    </form>
-                  </Repli>
-                )}
-              </div>
-            )}
-            {peutNoter && (
-              <Repli variante="outline" titre={`Votre avis sur ${conv.avec}`} description="Il apparaîtra sur ses annonces."
-                declencheur={<><Star aria-hidden="true" />{monAvis ? 'Modifier mon avis' : 'Laisser un avis'}</>}>
-                <form method="post" action={`/messages/${conv.id}/avis`} className="flex flex-col gap-4">
-                  <Selecteur label="Note" name="note" defaultValue={monAvis?.note ?? 5} options={[5, 4, 3, 2, 1].map((n) => [n, `${n} sur 5`] as const)} />
-                  <Champ label="Votre avis" name="texte" id="c-avis" multiligne rows={3} maxLength={500} defaultValue={monAvis?.texte ?? ''} />
-                  <Button type="submit">Publier l’avis</Button>
-                </form>
+            {conv.annonce_id != null && <Prix mode={conv.mode} prix={conv.prix} className="shrink-0 max-sm:hidden" />}
+            {(peutNoter || !conv.avec_supprime) && (
+              <Repli variante="ghost" className="w-11 shrink-0 px-0 has-[>svg]:px-0 open:basis-full" titre={`Conversation avec ${conv.avec}`}
+                declencheur={<><Ellipsis className="size-5" aria-hidden="true" /><span className="sr-only">{`Signaler, bloquer${peutNoter ? ', laisser un avis' : ''}`}</span></>}>
+                <div className="flex flex-col gap-6">
+                  {peutNoter && (
+                    <section aria-labelledby="titre-avis" className="flex flex-col gap-3">
+                      <h3 id="titre-avis" className="flex items-center gap-2 font-bold"><Star className="size-4" aria-hidden="true" />{monAvis ? 'Modifier mon avis' : `Votre avis sur ${conv.avec}`}</h3>
+                      <p className="text-muted-foreground">Il apparaîtra sur ses annonces.</p>
+                      <form method="post" action={`/messages/${conv.id}/avis`} className="flex flex-col gap-4">
+                        <Selecteur label="Note" name="note" defaultValue={monAvis?.note ?? 5} options={[5, 4, 3, 2, 1].map((n) => [n, `${n} sur 5`] as const)} />
+                        <Champ label="Votre avis" name="texte" id="c-avis" multiligne rows={3} maxLength={500} defaultValue={monAvis?.texte ?? ''} />
+                        <Button type="submit">Publier l’avis</Button>
+                      </form>
+                    </section>
+                  )}
+                  {!conv.avec_supprime && !conv.je_bloque && (
+                    <section aria-labelledby="titre-bloquer" className="flex flex-col gap-3">
+                      <h3 id="titre-bloquer" className="flex items-center gap-2 font-bold"><Ban className="size-4" aria-hidden="true" />{`Bloquer ${conv.avec}`}</h3>
+                      <p className="text-muted-foreground">{`${conv.avec} ne pourra plus vous écrire ni vous contacter pour vos annonces. Vous pourrez débloquer ce membre depuis cette conversation.`}</p>
+                      <form method="post" action={`/messages/${conv.id}/bloquer`}>
+                        <Button type="submit" variant="destructive" className="w-full">{`Bloquer ${conv.avec}`}</Button>
+                      </form>
+                    </section>
+                  )}
+                  {!conv.avec_supprime && (conv.signale ? (
+                    <p className="flex items-center gap-2 text-muted-foreground"><Flag className="size-4" aria-hidden="true" />Vous avez signalé cette conversation.</p>
+                  ) : (
+                    <section aria-labelledby="titre-signaler" className="flex flex-col gap-3">
+                      <h3 id="titre-signaler" className="flex items-center gap-2 font-bold"><Flag className="size-4" aria-hidden="true" />{`Signaler ${conv.avec}`}</h3>
+                      <p className="text-muted-foreground">Les derniers messages de la conversation sont transmis à la modération.</p>
+                      <form method="post" action={`/messages/${conv.id}/signaler`} className="flex flex-col gap-4">
+                        <Selecteur label="Motif" name="motif" id="c-motif-membre" options={motifs} />
+                        <Champ label="Précisions (facultatif)" name="texte" id="c-texte-signalement" multiligne rows={3} maxLength={1000} />
+                        <Button type="submit" variant="destructive">Envoyer le signalement</Button>
+                      </form>
+                    </section>
+                  ))}
+                </div>
               </Repli>
             )}
+          </header>
+
+          <div className="flex flex-1 flex-col gap-4 p-3 sm:p-5">
+            <details className="group rounded-xl bg-primary/5 text-sm text-primary">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 font-bold [&::-webkit-details-marker]:hidden">
+                <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />Conseils de sécurité
+                <ChevronDown className="ml-auto size-4 transition-transform group-open:rotate-180" aria-hidden="true" />
+              </summary>
+              <p className="px-3 pb-3">Retrouvez-vous dans un lieu public, ne donnez ni votre adresse ni votre numéro, et ne payez jamais à l’avance.</p>
+            </details>
             <ol className="flex flex-col gap-3" aria-label="Messages">
               {msgs.map((m, i) => (
                 <li key={i} className={cn('flex max-w-[85%] flex-col gap-1', m.de_moi ? 'items-end self-end' : 'items-start self-start')}>
@@ -142,16 +148,28 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
             </ol>
           </div>
 
+          {/* l'ancre de fin n'est pas la zone d'écriture : collée en bas de l'écran, elle n'amènerait pas au dernier message */}
+          <div id="fin" />
           {conv.je_bloque || conv.fermee ? (
-            <p id="fin" className="mt-auto border-t bg-muted/60 p-4 text-center text-muted-foreground">
-              {conv.je_bloque ? `Vous avez bloqué ${conv.avec} : vous ne pouvez plus vous écrire.`
-                : conv.avec_supprime ? 'Ce membre a supprimé son compte.'
-                : 'Vous ne pouvez plus écrire dans cette conversation.'}
-            </p>
+            <div className="mt-auto flex flex-col items-center gap-3 border-t bg-muted/60 p-4 text-center text-muted-foreground max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]">
+              <p>
+                {conv.je_bloque ? `Vous avez bloqué ${conv.avec} : vous ne pouvez plus vous écrire.`
+                  : conv.avec_supprime ? 'Ce membre a supprimé son compte.'
+                  : 'Vous ne pouvez plus écrire dans cette conversation.'}
+              </p>
+              {conv.je_bloque && (
+                <form method="post" action={`/messages/${conv.id}/debloquer`}>
+                  <Button type="submit" variant="outline"><Ban aria-hidden="true" />{`Débloquer ${conv.avec}`}</Button>
+                </form>
+              )}
+            </div>
           ) : (
-            <form id="fin" method="post" action={`/messages/${conv.id}`} className="mt-auto flex flex-col gap-3 border-t bg-background/60 p-3 sm:p-4">
-              <Champ label="Votre message" name="texte" id="c-message" multiligne rows={2} maxLength={2000} erreur={erreurMessage} className="[&_textarea]:min-h-20" />
-              <Button type="submit" className="self-end"><Send aria-hidden="true" />Envoyer</Button>
+            // sur téléphone, la zone d'écriture reste en bas de l'écran, comme dans une messagerie
+            <form method="post" action={`/messages/${conv.id}`}
+              className="mt-auto flex flex-col gap-3 border-t bg-card p-3 sm:p-4 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:flex-row max-md:items-end max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+              <Champ label="Votre message" name="texte" id="c-message" multiligne rows={2} maxLength={2000} erreur={erreurMessage} placeholder="Votre message…"
+                className="max-md:flex-1 [&_textarea]:min-h-20 max-md:[&_textarea]:max-h-40 max-md:[&_textarea]:min-h-11 max-md:[&_textarea]:[field-sizing:content] max-md:[&>[data-slot=field-label]]:sr-only" />
+              <Button type="submit" className="self-end max-md:size-11 max-md:px-0"><Send aria-hidden="true" /><span className="max-md:sr-only">Envoyer</span></Button>
             </form>
           )}
         </section>

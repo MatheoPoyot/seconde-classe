@@ -876,4 +876,103 @@ if (!url) {
     assert.equal(await compterOu('utilisateurs', `email = 'fantome@exemple.fr'`), 0);
     assert.equal(await compterOu('utilisateurs', `email = 'rose@exemple.fr'`), 1);
   });
+
+  test('navigation sans rechargement : pages et redirections en JSON', async () => {
+    const yael = visiteur(), anonyme = visiteur();
+    const nav = { 'x-navigation': '1' };
+    const json = (r) => (assert.match(r.type, /json/), JSON.parse(r.page));
+    // une page : ses données seules, les mêmes que pour l'hydratation
+    let d = json(await anonyme('/', undefined, nav));
+    assert.equal(d.vue, 'chercher');
+    assert.ok(!d.moi, 'visiteur');
+    assert.match(d.version, /^\/assets\/entree-client-[\w-]+\.js$/);
+    assert.equal(d.nonce, undefined);
+    assert.doesNotMatch(JSON.stringify(d), /@/, 'aucune adresse e-mail');
+    // le cache du navigateur ne confond pas la page et ses données
+    for (const entetes of [nav, {}]) assert.match((await fetch(adresse + '/', { headers: entetes })).headers.get('vary'), /X-Navigation/i);
+    // une page inconnue, une page réservée aux membres
+    let r = await anonyme('/nulle-part', undefined, nav);
+    assert.equal(r.statut, 404);
+    assert.equal(json(r).vue, 'erreur');
+    assert.deepEqual(json(await anonyme('/messages', undefined, nav)), { redirection: '/compte?suite=%2Fmessages' });
+
+    // une action : l'adresse où aller, ancre comprise ; une erreur de saisie : la page, avec son code
+    await inscrire(yael, 'Yaël', 'yael@exemple.fr', 'motdepasse1');
+    assert.deepEqual(json(await yael('/compte/profil', form({ prenom: 'Yaël', ville: '' }), nav)), { redirection: '/compte?info=profil' });
+    r = await yael('/compte/profil', form({ prenom: '', ville: '' }), nav);
+    assert.equal(r.statut, 400);
+    d = json(r);
+    assert.equal(d.vue, 'compte');
+    assert.equal(d.props.erreurs.prenom, 'Indiquez votre prénom.');
+    assert.equal(d.moi.prenom, 'Yaël');
+    const { alerte } = json(await yael('/alertes', form({ recherche: 'q=compas' }), { accept: 'application/json' }));
+    assert.deepEqual(json(await yael(`/alertes/${alerte.id}/pause`, form({}), nav)), { redirection: `/alertes?info=alerte-modifiee#alerte-${alerte.id}` });
+    // sans l'en-tête, rien ne change : redirection classique
+    assert.equal((await yael(`/alertes/${alerte.id}/pause`, form({}))).lieu, `/alertes?info=alerte-modifiee#alerte-${alerte.id}`);
+  });
+
+  test('revue du lot 5 : navigation, cache, session, redirections et envois', async () => {
+    const lou = visiteur(), tom = visiteur(), anonyme = visiteur();
+    const nav = { 'x-navigation': '1' };
+    const json = (r) => (assert.match(r.type, /json/), JSON.parse(r.page));
+    const entetes = async (chemin, e = {}, corps) => (await fetch(adresse + chemin, { method: corps ? 'POST' : 'GET', body: corps, headers: e, redirect: 'manual' })).headers;
+    await inscrire(lou, 'Lou', 'lou.lot5@exemple.fr', 'motdepasse1');
+    const { cookie } = await inscrire(tom, 'Tom', 'tom.lot5@exemple.fr', 'motdepasse1');
+
+    // les données ne restent dans aucun cache, pour un visiteur comme pour un membre ; la page d'un visiteur garde son cache
+    let e = await entetes('/', nav);
+    assert.equal(e.get('cache-control'), 'no-store');
+    assert.equal(e.get('x-navigation'), '1', 'le front reconnaît la réponse à cet en-tête');
+    assert.equal(e.get('x-content-type-options'), 'nosniff');
+    assert.match(e.get('content-security-policy'), /default-src 'self'/);
+    assert.equal((await entetes('/')).get('cache-control'), null);
+    assert.equal((await entetes('/messages', nav)).get('cache-control'), 'no-store', 'une redirection aussi');
+    for (const x of [{ cookie, ...nav }, { cookie }]) assert.equal((await entetes('/compte', x)).get('cache-control'), 'no-store');
+
+    // un dépôt avec photo (multipart) : la redirection en JSON ; trop lourd : la page d'erreur, avec son code
+    const depot = new FormData();
+    for (const [k, val] of Object.entries({ mode: 'don', titre: 'Compas de Lou', categorie: 'arts', niveau: 'Primaire', etat: 'Bon état',
+      description: 'Complet.', ville: 'Nantes', remise: 'Devant l’école' })) depot.append(k, val);
+    depot.append('photo', new Blob([await sharp({ create: { width: 40, height: 40, channels: 3, background: '#00bb00' } }).jpeg().toBuffer()], { type: 'image/jpeg' }), 'p.jpg');
+    assert.deepEqual(json(await lou('/donner', depot, nav)), { redirection: '/donner/mes?info=publiee' });
+    const compas = (await db.query(`SELECT id FROM annonces WHERE titre = 'Compas de Lou'`)).rows[0].id;
+    let r = await lou('/compte/profil', form({ prenom: 'Lou', ville: 'x'.repeat(70000) }), nav);
+    assert.equal(r.statut, 413);
+    assert.equal(json(r).vue, 'erreur');
+
+    // les données reçues sont celles de la page, rien de plus : ni e-mail ni identifiant du vendeur
+    const d = json(await tom(`/annonces/${compas}`, undefined, nav));
+    const page = JSON.parse((await tom(`/annonces/${compas}`)).page.match(/<script type="application\/json" id="hydratation">(.*?)<\/script>/s)[1]);
+    assert.deepEqual(d.props, page.props);
+    assert.deepEqual(d.moi, page.moi);
+    assert.deepEqual(Object.keys(d).sort(), ['courant', 'maintenant', 'moi', 'props', 'titre', 'version', 'vue']);
+    assert.doesNotMatch(JSON.stringify(d), /@|vendeur_id|"mdp"|"lat"/);
+
+    // un envoi venu d'un autre site reste refusé, sans données
+    r = await tom('/compte/profil', form({ prenom: 'Pirate', ville: '' }), { ...nav, 'sec-fetch-site': 'cross-site' });
+    assert.equal(r.statut, 403);
+    assert.doesNotMatch(r.type, /json/);
+
+    // session expirée pendant la visite : l'envoi mène à la connexion, sans rien enregistrer
+    assert.deepEqual(json(await anonyme('/compte/profil', form({ prenom: 'Personne', ville: '' }), nav)), { redirection: '/compte?suite=%2F' });
+    assert.deepEqual(json(await anonyme(`/annonces/${compas}/contacter`, form({ texte: 'Bonjour', retour: `/annonces/${compas}` }), nav)),
+      { redirection: `/compte?suite=${encodeURIComponent(`/annonces/${compas}`)}` });
+
+    // connexion : l'erreur revient en page, le succès en redirection avec la session ; jamais vers un autre site
+    r = await anonyme('/compte/connexion', form({ email: 'tom.lot5@exemple.fr', mdp: 'mauvais', suite: '/messages' }), nav);
+    assert.equal(r.statut, 401);
+    assert.equal(json(r).vue, 'connexion');
+    assert.doesNotMatch(r.page, /mauvais/, 'le mot de passe saisi ne revient pas');
+    for (const suite of ['//pirate.example', 'https://pirate.example/', '/\\pirate.example', 'javascript:alert(1)']) {
+      const v = visiteur();
+      assert.deepEqual(json(await v('/compte/connexion', form({ email: 'tom.lot5@exemple.fr', mdp: 'motdepasse1', suite }), nav)), { redirection: '/' }, suite);
+    }
+    r = await anonyme('/compte/connexion', form({ email: 'tom.lot5@exemple.fr', mdp: 'motdepasse1', suite: '/messages' }), nav);
+    assert.deepEqual(json(r), { redirection: '/messages' });
+    assert.equal(json(await anonyme('/messages', undefined, nav)).vue, 'messages', 'la session est ouverte');
+    // déconnexion : le cookie part avec la redirection
+    e = await entetes('/compte/deconnexion', { cookie: r.cookie, ...nav }, form({}));
+    assert.match(e.get('set-cookie'), /^session=;/);
+    assert.deepEqual(json(await anonyme('/messages', undefined, nav)), { redirection: '/compte?suite=%2Fmessages' });
+  });
 }

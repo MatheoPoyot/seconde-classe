@@ -21,14 +21,16 @@ import { Horloge, useQuand } from '../horloge';
 import type { Carte, EtablissementCourt, Erreurs, Info as InfoT } from '../types';
 
 function Onglets({ actuel, nbMes, edition }: { actuel: 'deposer' | 'mes'; nbMes: number; edition?: boolean }) {
-  const onglet = 'inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-lg px-4 font-bold text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-sm sm:flex-none';
+  const onglet = 'inline-flex h-11 flex-auto items-center justify-center gap-2 rounded-lg px-3 font-bold text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-sm sm:flex-none';
   return (
     <nav aria-label="Donner" className="flex w-full gap-1 rounded-xl bg-muted p-1 sm:w-fit">
       <a href="/donner" aria-current={actuel === 'deposer' ? 'page' : undefined} className={onglet}>
         {edition ? <Pencil className="size-4" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />}
         {edition ? 'Modifier' : 'Déposer'}<span className="hidden sm:inline">{edition ? ' l’annonce' : ' une annonce'}</span>
       </a>
-      <a href="/donner/mes" aria-current={actuel === 'mes' ? 'page' : undefined} className={onglet}>{`Mes annonces (${nbMes})`}</a>
+      <a href="/donner/mes" aria-current={actuel === 'mes' ? 'page' : undefined} className={onglet}>
+        Mes annonces<span className="rounded-full bg-foreground/10 px-2 text-sm tabular-nums">{nbMes}</span>
+      </a>
     </nav>
   );
 }
@@ -65,7 +67,8 @@ async function reduire(champ: HTMLInputElement, fichier: File) {
 
 function Etape({ n, titre, children }: { n: number; titre: string; children: React.ReactNode }) {
   return (
-    <section aria-labelledby={`etape-${n}`} className="flex flex-col gap-5 rounded-2xl border bg-card p-5 sm:p-6">
+    // sur téléphone, chaque étape prend toute la largeur : les champs gagnent la place des marges
+    <section aria-labelledby={`etape-${n}`} className="flex flex-col gap-5 border-y bg-card px-4 py-5 max-sm:-mx-4 sm:rounded-2xl sm:border sm:p-6">
       <h2 id={`etape-${n}`} className="flex items-center gap-3 text-lg font-bold">
         <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-surligneur text-base">{n}</span>
         {titre}

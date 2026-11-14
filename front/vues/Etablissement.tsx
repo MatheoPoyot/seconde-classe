@@ -106,7 +106,8 @@ export function Affiche({ e, adresse, qr }: { e: { uai: string; nom: string; com
       <div className="flex flex-col gap-3 print:hidden">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <a href={`/etablissements/${e.uai}`} className="inline-flex min-h-11 items-center gap-2 font-bold text-muted-foreground hover:text-foreground"><ArrowLeft className="size-5" aria-hidden="true" />Retour à l’établissement</a>
-          {monte && <Button type="button" onClick={() => print()}><Printer aria-hidden="true" />Imprimer</Button>}
+          {/* sur petit écran, l'icône seule : le bouton, ajouté après l'hydratation, ne fait pas sauter la page à la ligne suivante */}
+          {monte && <Button type="button" onClick={() => print()} className="max-sm:size-11 max-sm:px-0"><Printer aria-hidden="true" /><span className="max-sm:sr-only">Imprimer</span></Button>}
         </div>
         <p className="text-muted-foreground">Imprimez cette page (format A4) pour l’afficher à l’école, au panneau de l’APE ou la glisser dans le cahier de liaison.</p>
       </div>

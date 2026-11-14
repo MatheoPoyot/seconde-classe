@@ -15,16 +15,17 @@ export function BoutonFavori({ id, titre, favori: auDepart, connecte, retour, la
   const compteurs = useCompteurs();
   const coeur = <Heart className={cn(large ? undefined : 'size-5', favori && 'fill-destructive text-destructive motion-safe:animate-[battement_300ms_ease-out]')} aria-hidden="true" />;
   const classe = large
-    ? cn(buttonVariants({ variant: 'outline', size: 'lg' }), 'w-full')
+    // sur téléphone, dans la barre d'actions de l'annonce : le cœur seul
+    ? cn(buttonVariants({ variant: 'outline', size: 'lg' }), 'w-full max-md:size-12 max-md:px-0')
     : 'grid size-11 place-items-center rounded-full bg-card/95 text-foreground shadow-sm transition-colors hover:text-destructive focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none';
   const texte = favori ? 'Retirer des favoris' : 'Ajouter aux favoris';
   // sur une carte, le cœur flotte en haut à droite de la photo
-  const position = large ? undefined : 'absolute top-2 right-2 z-10';
+  const position = large ? 'max-md:shrink-0' : 'absolute top-2 right-2 z-10';
 
   if (!connecte) {
     return (
       <a href={`/compte?suite=${encodeURIComponent(retour)}`} className={cn(position, classe)} aria-label={large ? undefined : `Se connecter pour ajouter aux favoris : ${titre}`}>
-        {coeur}{large && 'Ajouter aux favoris'}
+        {coeur}{large && <span className="max-md:sr-only">Ajouter aux favoris</span>}
       </a>
     );
   }
@@ -55,7 +56,7 @@ export function BoutonFavori({ id, titre, favori: auDepart, connecte, retour, la
     <form method="post" action={`/annonces/${id}/favori`} onSubmit={basculer} className={position}>
       <input type="hidden" name="retour" value={retour} />
       <button type="submit" aria-pressed={favori} aria-label={large ? undefined : `${texte} : ${titre}`} className={classe}>
-        {coeur}{large && texte}
+        {coeur}{large && <span className="max-md:sr-only">{texte}</span>}
       </button>
     </form>
   );

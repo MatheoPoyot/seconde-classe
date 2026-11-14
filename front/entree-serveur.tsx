@@ -1,6 +1,6 @@
 // Rendu serveur : la page HTML complète, et ses données pour l'hydratation.
 import { renderToString } from 'react-dom/server';
-import { App, type Donnees } from './App';
+import { App, titreDocument, type Donnees } from './App';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const echap = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]);
@@ -18,7 +18,7 @@ export function rendrePage({ titre, apercu, ressources, ...donnees }: Donnees & 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#fbf8f0">
-<title>${echap(titre ? `${titre} · Seconde Classe` : 'Seconde Classe')}</title>
+<title>${echap(titreDocument(titre))}</title>
 <meta name="description" content="${echap(apercu.description)}">
 <meta property="og:site_name" content="Seconde Classe">
 <meta property="og:type" content="website">
