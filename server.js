@@ -37,6 +37,9 @@ const champ = (req, nom, max = 200) => texte(req.form.get(nom), max);
 // Une adresse interne au site, jamais « //ailleurs.fr » ni de caractère de contrôle.
 const sur = (s) => (typeof s === 'string' && /^\/(?![/\\])[^\0-\x1f\x7f]*$/.test(s) ? s : null);
 const sha = (s) => createHash('sha256').update(s).digest('hex');
+// Une seule adresse, sans rien qu'une messagerie lirait comme une liste ou un commentaire : « a@b.fr,1 » ou « x<a@b.fr> »
+// partiraient vers a@b.fr sous un autre nom, hors de la limite d'e-mails par adresse.
+const EMAIL = /^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+\.[^\s@,;:<>()[\]"\\]+$/;
 
 const INFOS = new Map(Object.entries({
   alerte: ['Alerte créée. Les nouvelles annonces qui correspondent apparaîtront sous la cloche, en haut de la page.'],
@@ -342,8 +345,9 @@ const consommerJeton = (jeton, usage) => (jetonValide(jeton) ? un(`UPDATE jetons
   WHERE u.id = j.utilisateur_id AND j.empreinte = $1 AND j.usage = $2 AND j.utilise_le IS NULL AND j.expire_le > now() AND u.supprime_le IS NULL
   RETURNING j.utilisateur_id, j.donnee`, [sha(jeton), usage]) : null);
 
-async function courrielVerification(u) {
-  const jeton = await creerJeton(u.id, 'verification');
+// `mdp` (empreinte) : le lien d'une inscription active le compte avec le prénom et le mot de passe de cette inscription-là.
+async function courrielVerification(u, mdp = null) {
+  const jeton = await creerJeton(u.id, 'verification', mdp && JSON.stringify({ prenom: u.prenom, mdp }));
   return envoyerCourriel({
     a: u.email, sujet: 'Activez votre compte Seconde Classe', titre: `Bienvenue ${u.prenom} !`,
     lignes: ['Il ne reste qu’une étape : ouvrez ce lien pour activer votre compte. Il est valable 48 heures.'],
@@ -674,7 +678,7 @@ app.post('/annonces/:id/signaler', async (req, res) => {
     if (!motif) e.motif = 'Choisissez un motif.';
     if (v.texte.length < 10) e.texte = 'Expliquez en quelques mots pourquoi cette annonce pose problème.';
     if (!v.nom) e.nom = 'Indiquez votre nom.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) e.email = 'Indiquez une adresse e-mail valide, pour que nous puissions vous répondre.';
+    if (!EMAIL.test(v.email)) e.email = 'Indiquez une adresse e-mail valide, pour que nous puissions vous répondre.';
     if (!v.bonne_foi) e.bonne_foi = 'Cochez cette case pour envoyer le signalement.';
     if (Object.keys(e).length) return pageSignaler(req, res, a, v, e, 400);
   }
@@ -688,7 +692,8 @@ app.post('/annonces/:id/signaler', async (req, res) => {
   if (!req.moi && rows.length && !limite('courrielCompte', v.email)) {
     noter('courrielCompte', v.email);
     await envoyerCourriel({
-      a: v.email, sujet: 'Votre signalement est bien reçu', titre: `Bonjour ${v.nom},`,
+      // sans le nom tapé : l'adresse n'est pas vérifiée, personne ne doit pouvoir lui faire écrire ce qu'il veut
+      a: v.email, sujet: 'Votre signalement est bien reçu', titre: 'Bonjour,',
       lignes: [`Nous avons bien reçu votre signalement de l’annonce « ${a.titre} ». Nous l’examinons, et vous écrirons quand une décision sera prise.`],
       fin: ['Merci de nous aider à garder Seconde Classe sûr pour les familles.'],
     });
@@ -1217,31 +1222,39 @@ app.post('/compte/inscription', async (req, res) => {
   noter('inscription', ip);
   const erreurs = {};
   if (!valeurs.prenom) erreurs.prenom = 'Indiquez votre prénom.';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valeurs.email)) erreurs.email = 'Indiquez une adresse e-mail valide.';
+  if (!EMAIL.test(valeurs.email)) erreurs.email = 'Indiquez une adresse e-mail valide.';
   if (mdp.length < 8 || mdp.length > 200) erreurs.mdp = 'Indiquez un mot de passe de 8 à 200 caractères.';
   if (!valeurs.majeur) erreurs.majeur = 'Seuls les adultes peuvent créer un compte. Un parent peut publier pour son enfant.';
   if (Object.keys(erreurs).length) return pageConnexion(req, res, { inscription: true, v: valeurs, erreurs, suite, statut: 400 });
   // Nouvelle adresse : compte créé, à activer par le lien reçu. Adresse connue : son titulaire est prévenu, rien n'est créé.
   // La réponse est la même dans les deux cas : on ne devine pas qui est inscrit.
+  const empreinte = await hacherMdp(mdp);
   const u = await un(`INSERT INTO utilisateurs (prenom, email, mdp, majeur_declare_le) VALUES ($1, $2, $3, now())
-    ON CONFLICT (email) DO NOTHING RETURNING id, prenom, email`, [valeurs.prenom, valeurs.email, await hacherMdp(mdp)]);
+    ON CONFLICT (email) DO NOTHING RETURNING id, prenom, email`, [valeurs.prenom, valeurs.email, empreinte]);
   if (u) {
     await tracer(req, 'inscription', `compte:${u.id}`, u.id);
-    await courrielVerification(u);
+    await courrielVerification(u, empreinte);
     noter('courrielCompte', u.email);
   } else {
-    await prevenirAdresseConnue(valeurs.email);
+    await prevenirAdresseConnue(req, valeurs, empreinte);
   }
   pageBoite(req, res, valeurs.email);
 });
 
 // Quelqu'un s'inscrit avec une adresse déjà connue : son titulaire reçoit un nouveau lien (compte pas encore activé)
 // ou un avertissement (compte actif).
-async function prevenirAdresseConnue(email) {
+async function prevenirAdresseConnue(req, { email, prenom }, empreinte) {
   const u = await un('SELECT id, prenom, email, email_verifie_le FROM utilisateurs WHERE email = $1', [email]);
   if (!u || limite('courrielCompte', email)) return;
   noter('courrielCompte', email);
-  if (!u.email_verifie_le) return courrielVerification(u);
+  if (!u.email_verifie_le) {
+    // Jamais activé : cette inscription remplace la précédente. Sinon le premier venu choisirait le mot de passe
+    // du compte que le vrai titulaire de l'adresse activera plus tard.
+    await db.query('UPDATE utilisateurs SET prenom = $2, mdp = $3, majeur_declare_le = now(), cree_le = now() WHERE id = $1 AND email_verifie_le IS NULL',
+      [u.id, prenom, empreinte]);
+    await tracer(req, 'inscription', `compte:${u.id}`, u.id);
+    return courrielVerification({ ...u, prenom }, empreinte);
+  }
   await envoyerCourriel({
     a: email, sujet: 'Votre adresse est déjà inscrite sur Seconde Classe', titre: `Bonjour ${u.prenom},`,
     lignes: ['Quelqu’un, peut-être vous, a voulu créer un compte Seconde Classe avec cette adresse. Elle en a déjà un : aucun nouveau compte n’a été créé.'],
@@ -1274,7 +1287,13 @@ app.get('/compte/verifier', async (req, res) => {
 app.post('/compte/verifier', async (req, res) => {
   const j = await consommerJeton(req.form.get('jeton'), 'verification');
   if (!j) return rendre(req, res, { titre: 'Activer mon compte', courant: 'compte', statut: 400, vue: 'liens', props: { mode: 'verifier', jeton: null } });
-  await db.query('UPDATE utilisateurs SET email_verifie_le = coalesce(email_verifie_le, now()) WHERE id = $1', [j.utilisateur_id]);
+  // le prénom et le mot de passe de l'inscription d'où vient ce lien, tant que le compte n'est pas activé
+  const { prenom = null, mdp = null } = j.donnee ? JSON.parse(j.donnee) : {};
+  await db.query(`UPDATE utilisateurs SET email_verifie_le = coalesce(email_verifie_le, now()),
+      prenom = CASE WHEN email_verifie_le IS NULL THEN coalesce($2, prenom) ELSE prenom END,
+      mdp = CASE WHEN email_verifie_le IS NULL THEN coalesce($3, mdp) ELSE mdp END WHERE id = $1`, [j.utilisateur_id, prenom, mdp]);
+  // les liens des autres inscriptions faites avec cette adresse ne servent plus
+  await db.query(`UPDATE jetons SET utilise_le = now() WHERE utilisateur_id = $1 AND usage = 'verification' AND utilise_le IS NULL`, [j.utilisateur_id]);
   await ouvrirSession(req, res, j.utilisateur_id);
   res.redirect(303, '/compte?info=bienvenue');
 });
@@ -1337,11 +1356,12 @@ const masquer = (email) => email.replace(/^(.).*(@.*)$/, '$1***$2');
 const mdpValide = (mdp) => mdp.length >= 8 && mdp.length <= 200;
 
 // Nouveau mot de passe : les autres appareils sont déconnectés (sauf la session `garder`), les liens « mot de passe oublié »
-// encore valables sont annulés, et un e-mail prévient le titulaire.
+// et « nouvelle adresse » encore valables sont annulés (qui connaissait l'ancien mot de passe a pu les demander),
+// et un e-mail prévient le titulaire.
 async function changerMotDePasse(id, mdp, garder = null) {
   const u = await un('UPDATE utilisateurs SET mdp = $2 WHERE id = $1 RETURNING prenom, email', [id, await hacherMdp(mdp)]);
   await db.query('DELETE FROM sessions WHERE utilisateur_id = $1 AND jeton IS DISTINCT FROM $2', [id, garder]);
-  await db.query(`UPDATE jetons SET utilise_le = now() WHERE utilisateur_id = $1 AND usage = 'mdp' AND utilise_le IS NULL`, [id]);
+  await db.query(`UPDATE jetons SET utilise_le = now() WHERE utilisateur_id = $1 AND usage IN ('mdp', 'email') AND utilise_le IS NULL`, [id]);
   await envoyerCourriel({
     a: u.email, sujet: 'Votre mot de passe a été changé', titre: `Bonjour ${u.prenom},`,
     lignes: ['Le mot de passe de votre compte Seconde Classe vient d’être changé, et vos autres appareils ont été déconnectés.'],
@@ -1424,7 +1444,7 @@ app.post('/compte/email', connecte, async (req, res) => {
   const u = await verifierMdpActuel(req, res, 'mdp', 'mdpEmail');
   if (!u) return;
   const nouvelle = champ(req, 'email').toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nouvelle)) return pageCompte(req, res, u.valeurs, { emailNouveau: 'Indiquez une adresse e-mail valide.' }, 400);
+  if (!EMAIL.test(nouvelle)) return pageCompte(req, res, u.valeurs, { emailNouveau: 'Indiquez une adresse e-mail valide.' }, 400);
   if (nouvelle === u.email) return pageCompte(req, res, u.valeurs, { emailNouveau: 'C’est déjà l’adresse de votre compte.' }, 400);
   if (!limite('courrielCompte', nouvelle)) {
     noter('courrielCompte', nouvelle);

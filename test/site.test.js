@@ -759,4 +759,49 @@ if (!url) {
     assert.equal((await pia(`/alertes/${alerte.id}/supprimer`, form({}))).lieu, '/alertes');
     assert.equal(await compterOu('alertes', 'id = $1', [alerte.id]), 0);
   });
+
+  const jetonDuLien = (lien) => new URL(lien, 'http://x').searchParams.get('jeton');
+
+  test('revue : inscription, une adresse jamais activée ne garde pas le mot de passe du premier venu', async () => {
+    const pirate = visiteur(), clea = visiteur();
+    // quelqu'un inscrit l'adresse de Cléa avec son propre mot de passe, sans pouvoir l'activer
+    let depuis = envoyes.length;
+    await pirate('/compte/inscription', form({ prenom: 'Pirate', email: 'clea@exemple.fr', mdp: 'motdepassepirate', majeur: 'oui' }));
+    const lienPirate = lienRecu('clea@exemple.fr', '/compte/verifier', depuis);
+    // Cléa s'inscrit ensuite : le lien qu'elle reçoit active le compte avec son prénom et son mot de passe à elle
+    depuis = envoyes.length;
+    await clea('/compte/inscription', form({ prenom: 'Cléa', email: 'clea@exemple.fr', mdp: 'motdepasseclea1', majeur: 'oui' }));
+    const lienClea = lienRecu('clea@exemple.fr', '/compte/verifier', depuis);
+    assert.match(envoyes.at(-1).html, /Bienvenue Cléa !/);
+    const r = await clea('/compte/verifier', form({ jeton: jetonDuLien(lienClea) }));
+    assert.equal(r.lieu, '/compte?info=bienvenue');
+    assert.match((await clea('/compte')).page, /Bonjour Cléa !/);
+    assert.equal((await pirate('/compte/connexion', form({ email: 'clea@exemple.fr', mdp: 'motdepassepirate' }))).statut, 401, 'le mot de passe du premier venu ne marche pas');
+    assert.equal((await visiteur()('/compte/connexion', form({ email: 'clea@exemple.fr', mdp: 'motdepasseclea1' }))).statut, 303);
+    // l'ancien lien ne sert plus, et une inscription de plus ne touche pas à un compte activé
+    assert.equal((await pirate('/compte/verifier', form({ jeton: jetonDuLien(lienPirate) }))).statut, 400);
+    await pirate('/compte/inscription', form({ prenom: 'Pirate', email: 'clea@exemple.fr', mdp: 'motdepassepirate', majeur: 'oui' }));
+    assert.equal((await pirate('/compte/connexion', form({ email: 'clea@exemple.fr', mdp: 'motdepassepirate' }))).statut, 401);
+    // une adresse déguisée (liste, commentaire, nom) partirait vers la même boîte sous un autre nom : refusée
+    for (const email of ['clea@exemple.fr,1', 'clea@exemple.fr;x', 'x<clea@exemple.fr>', 'clea@exemple.fr(1)', '"clea"@exemple.fr']) {
+      assert.equal((await visiteur()('/compte/inscription', form({ prenom: 'Pirate', email, mdp: 'motdepassepirate', majeur: 'oui' }))).statut, 400, email);
+    }
+  });
+
+  test('revue : un nouveau mot de passe annule un changement d’adresse en attente', async () => {
+    const yan = visiteur(), voleur = visiteur();
+    await inscrire(yan, 'Yan', 'yan@exemple.fr', 'motdepasse1');
+    // quelqu'un qui connaît le mot de passe demande à changer l'adresse ; Yan, prévenu, choisit un nouveau mot de passe
+    await voleur('/compte/connexion', form({ email: 'yan@exemple.fr', mdp: 'motdepasse1' }));
+    let depuis = envoyes.length;
+    await voleur('/compte/email', form({ email: 'voleur@exemple.fr', mdp: 'motdepasse1' }));
+    const lien = lienRecu('voleur@exemple.fr', '/compte/confirmer-email', depuis);
+    depuis = envoyes.length;
+    await yan('/compte/oubli', form({ email: 'yan@exemple.fr' }));
+    const jeton = jetonDuLien(lienRecu('yan@exemple.fr', '/compte/nouveau-mot-de-passe', depuis));
+    assert.equal((await yan('/compte/nouveau-mot-de-passe', form({ jeton, mdp: 'nouveaumdp1' }))).lieu, '/compte?info=mdp-change');
+    const r = await voleur('/compte/confirmer-email', form({ jeton: jetonDuLien(lien) }));
+    assert.equal(r.statut, 400, 'le lien de changement d’adresse ne sert plus');
+    assert.equal(await compterOu('utilisateurs', `email = 'yan@exemple.fr'`), 1);
+  });
 }
