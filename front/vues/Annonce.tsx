@@ -52,7 +52,7 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
   );
 
   return (
-    <Page className="gap-5 max-md:pb-24">
+    <Page className="gap-5">
       <Breadcrumb>
         <BreadcrumbList className="text-base">
           <BreadcrumbItem><BreadcrumbLink href="/" className="inline-flex min-h-11 items-center">Annonces</BreadcrumbLink></BreadcrumbItem>
@@ -101,7 +101,7 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
           )}
           {(a.mien || (!terminee && !a.cachee)) && (
             // sur téléphone, les actions restent au-dessus des onglets, à portée du pouce
-            <div className="flex flex-col gap-3 pt-1 max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:flex-row max-md:items-center max-md:border-t max-md:bg-card/95 max-md:px-4 max-md:py-2.5 max-md:backdrop-blur">
+            <div data-barre-actions className="flex flex-col gap-3 pt-1 max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:flex-row max-md:items-center max-md:border-t max-md:bg-card/95 max-md:px-4 max-md:py-2.5 max-md:backdrop-blur">
               <Prix mode={a.mode} prix={a.prix} className="shrink-0 md:hidden" />
               {a.mien ? (
                 <Button asChild size="lg" className="w-full max-md:flex-1"><a href={`/donner?modifier=${a.id}`}><Pencil aria-hidden="true" />Modifier l’annonce</a></Button>

@@ -67,7 +67,8 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
 
         <section aria-label="Conversation" {...(ouverte && { 'data-conversation': '' })}
           className={cn('min-w-0 flex-col rounded-2xl border bg-card md:overflow-hidden', ouverte ? 'flex max-md:-mx-4 max-md:-mt-6 max-md:rounded-none max-md:border-0' : 'hidden md:flex')}>
-          <header className="flex flex-wrap items-center gap-2 border-b bg-card p-2 sm:gap-3 sm:p-4 max-md:sticky max-md:top-16 max-md:z-20">
+          {/* sans JavaScript, le menu déplié dépasse l'écran : l'en-tête défile alors avec la page, pour atteindre le bas du menu */}
+          <header className="flex flex-wrap items-center gap-2 border-b bg-card p-2 sm:gap-3 sm:p-4 max-md:sticky max-md:top-16 max-md:z-20 max-md:has-[details[open]]:static">
             <a href="/messages" aria-label="Toutes les conversations" className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-accent md:hidden">
               <ArrowLeft className="size-5" aria-hidden="true" />
             </a>
@@ -147,8 +148,10 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
             </ol>
           </div>
 
+          {/* l'ancre de fin n'est pas la zone d'écriture : collée en bas de l'écran, elle n'amènerait pas au dernier message */}
+          <div id="fin" />
           {conv.je_bloque || conv.fermee ? (
-            <div id="fin" className="mt-auto flex flex-col items-center gap-3 border-t bg-muted/60 p-4 text-center text-muted-foreground max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]">
+            <div className="mt-auto flex flex-col items-center gap-3 border-t bg-muted/60 p-4 text-center text-muted-foreground max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]">
               <p>
                 {conv.je_bloque ? `Vous avez bloqué ${conv.avec} : vous ne pouvez plus vous écrire.`
                   : conv.avec_supprime ? 'Ce membre a supprimé son compte.'
@@ -162,7 +165,7 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
             </div>
           ) : (
             // sur téléphone, la zone d'écriture reste en bas de l'écran, comme dans une messagerie
-            <form id="fin" method="post" action={`/messages/${conv.id}`}
+            <form method="post" action={`/messages/${conv.id}`}
               className="mt-auto flex flex-col gap-3 border-t bg-card p-3 sm:p-4 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:flex-row max-md:items-end max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
               <Champ label="Votre message" name="texte" id="c-message" multiligne rows={2} maxLength={2000} erreur={erreurMessage} placeholder="Votre message…"
                 className="max-md:flex-1 [&_textarea]:min-h-20 max-md:[&_textarea]:max-h-40 max-md:[&_textarea]:min-h-11 max-md:[&_textarea]:[field-sizing:content] max-md:[&>[data-slot=field-label]]:sr-only" />

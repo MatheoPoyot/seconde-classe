@@ -209,6 +209,10 @@ form[aria-busy] :is(button, [type='submit']) {
   :root:has([data-conversation]) #contenu {
     padding-bottom: 0;
   }
+  /* Fiche d'annonce : le pied de page se termine au-dessus de la barre d'actions, posée sur les onglets. */
+  :root:has([data-barre-actions]) #pied {
+    margin-bottom: calc(9.5rem + env(safe-area-inset-bottom));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
