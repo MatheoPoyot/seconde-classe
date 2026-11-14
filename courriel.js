@@ -3,6 +3,8 @@
 import nodemailer from 'nodemailer';
 
 export const SITE_URL = (process.env.SITE_URL ?? `http://localhost:${process.env.PORT || 3000}`).replace(/\/+$/, '');
+// Le domaine d'exemple des fichiers de deploy/, oublié, enverrait les liens d'activation et de mot de passe chez quelqu'un d'autre.
+if (process.env.SMTP_URL && SITE_URL.includes('ton-domaine.fr')) throw new Error('SITE_URL : mettez l’adresse du site (deploy/README.md, étape 9).');
 const EXPEDITEUR = process.env.EXPEDITEUR ?? 'Seconde Classe <ne-pas-repondre@localhost>';
 const transport = nodemailer.createTransport(process.env.SMTP_URL || { jsonTransport: true });
 export const envoyes = [];
