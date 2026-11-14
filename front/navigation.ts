@@ -49,12 +49,13 @@ function attente(oui: boolean, form?: HTMLFormElement) {
   form?.toggleAttribute('aria-busy', oui);
 }
 
-function signalerEchec() {
+// `statut` : le serveur a répondu (limite de débit, envoi trop lourd), la connexion n'y est pour rien.
+function signalerEchec(statut?: number) {
   annonce.textContent = '';
   const avis = document.createElement('p');
   avis.className = 'avis-navigation';
   avis.setAttribute('role', 'alert');
-  avis.textContent = 'L’envoi n’a pas abouti. Vérifiez votre connexion et réessayez.';
+  avis.textContent = statut ? `L’envoi a été refusé (erreur ${statut}). Réessayez dans un instant.` : 'L’envoi n’a pas abouti. Vérifiez votre connexion et réessayez.';
   document.querySelector('.avis-navigation')?.remove();
   document.body.append(avis);
   setTimeout(() => avis.remove(), 8000);
@@ -67,8 +68,10 @@ async function naviguer(url: URL, options: Options): Promise<void> {
   const focus = reperer(document.activeElement);
   const barre = setTimeout(() => attente(true, post?.form), 150);
   let reponse: Recue | { redirection: string } | null = null;
+  let statut: number | undefined;
   try {
     const r = await fetch(url, { method: post ? 'POST' : 'GET', body: post?.corps, headers: { 'X-Navigation': '1' }, signal: arret.signal });
+    statut = r.status;
     if (r.headers.get('x-navigation') === '1') reponse = await r.json();
   } catch (e) {
     if ((e as Error).name === 'AbortError') return;
@@ -80,11 +83,13 @@ async function naviguer(url: URL, options: Options): Promise<void> {
   if (arret.signal.aborted) return;
   // Réponse inattendue (fichier, erreur de Nginx) ou réseau coupé : un lien se charge normalement ;
   // un formulaire n'est pas renvoyé tout seul, pour ne rien publier deux fois.
-  if (!reponse) return post ? signalerEchec() : location.assign(url);
+  if (!reponse) return post ? signalerEchec(statut) : location.assign(url);
   if ('redirection' in reponse) {
     const cible = new URL(reponse.redirection, location.href);
     const meme = cle(cible) === cle(new URL(location.href));
-    return naviguer(cible, { historique: meme ? 'remplacer' : 'ajouter', memePage: meme });
+    // après Retour ou Avancer, la redirection prend la place de l'entrée : ajoutée, Retour y ramènerait sans fin
+    const traversee = historique === 'aucun' && !post;
+    return naviguer(cible, { historique: meme || traversee ? 'remplacer' : 'ajouter', memePage: meme });
   }
   // une nouvelle version du site : on recharge pour prendre le nouveau front
   if (reponse.version !== MON_SCRIPT) return post ? location.reload() : location.assign(url);
@@ -96,6 +101,8 @@ async function naviguer(url: URL, options: Options): Promise<void> {
     history.replaceState({ defilement: scrollY }, '', url);
   }
   pageAffichee = ici();
+  const h1 = () => document.querySelector('#contenu h1')?.textContent;
+  const titreAvant = h1();
   afficher(reponse);
 
   const ancre = url.hash && document.getElementById(decodeURIComponent(url.hash.slice(1)));
@@ -109,12 +116,17 @@ async function naviguer(url: URL, options: Options): Promise<void> {
     cible?.focus({ preventScroll: true });
     // champ disparu ou masqué (fenêtre refermée) : le focus va au contenu
     if (!cible || document.activeElement !== cible) document.getElementById('contenu')?.focus({ preventScroll: true });
-    annonce.textContent = document.querySelector('#contenu :is([role="status"], [role="alert"])')?.textContent ?? '';
+    // sans message, le titre s'il a changé : le nombre d'annonces après une recherche ou un filtre
+    annonce.textContent = document.querySelector('#contenu :is([role="status"], [role="alert"])')?.textContent
+      ?? (h1() !== titreAvant ? h1() : '') ?? '';
   } else {
     // nouvelle page : le focus va sur son titre, que le lecteur d'écran annonce
-    const titre = document.querySelector<HTMLElement>('#contenu h1') ?? document.getElementById('contenu');
+    const contenu = document.getElementById('contenu');
+    const titre = document.querySelector<HTMLElement>('#contenu h1') ?? contenu;
     titre?.setAttribute('tabindex', '-1');
     titre?.focus({ preventScroll: true });
+    // titre masqué (conversation ouverte sur téléphone) : le focus ne reste pas perdu sur la page
+    if (document.activeElement !== titre) contenu?.focus({ preventScroll: true });
   }
 }
 
@@ -133,10 +145,12 @@ function surClic(e: MouseEvent) {
 function surEnvoi(e: SubmitEvent) {
   if (e.defaultPrevented) return;
   const form = e.target as HTMLFormElement;
-  const bouton = e.submitter as HTMLButtonElement | HTMLInputElement | null;
-  const action = new URL(bouton?.hasAttribute('formaction') ? bouton.formAction : form.action);
-  const methode = (bouton?.getAttribute('formmethod') ?? form.getAttribute('method') ?? 'get').toLowerCase();
-  if (form.target || action.origin !== location.origin || (methode !== 'get' && methode !== 'post')) return;
+  const bouton = e.submitter;
+  // par les attributs : form.action serait le champ nommé « action » (modération), pas l'adresse
+  const attribut = (nom: string) => bouton?.getAttribute('form' + nom) ?? form.getAttribute(nom);
+  const action = new URL(attribut('action') ?? '', location.href);
+  const methode = (attribut('method') ?? 'get').toLowerCase();
+  if (attribut('target') || action.origin !== location.origin || (methode !== 'get' && methode !== 'post')) return;
   e.preventDefault();
   const champs = new FormData(form, bouton);
   if (methode === 'get') {
@@ -146,7 +160,7 @@ function surEnvoi(e: SubmitEvent) {
   }
   if (envois.has(form)) return; // déjà en cours d'envoi : pas de double publication
   envois.add(form);
-  const corps = form.enctype === 'multipart/form-data' ? champs : new URLSearchParams(champs as unknown as Record<string, string>);
+  const corps = attribut('enctype') === 'multipart/form-data' ? champs : new URLSearchParams(champs as unknown as Record<string, string>);
   // une page rendue directement (erreur de saisie) reste à la même adresse, comme le formulaire
   naviguer(action, { historique: 'aucun', memePage: true, post: { corps, form } });
 }
@@ -161,9 +175,17 @@ export function brancherNavigation(rendu: (d: Recue) => void) {
   document.addEventListener('click', surClic);
   document.addEventListener('submit', surEnvoi);
   addEventListener('pagehide', sauverDefilement);
+  // noté dès que le défilement s'arrête : au moment de Retour, l'entrée quittée n'est déjà plus accessible, et Avancer repartirait d'en haut
+  let arret = 0;
+  addEventListener('scroll', () => { clearTimeout(arret); arret = setTimeout(sauverDefilement, 200); }, { passive: true });
   addEventListener('popstate', () => {
-    // une ancre de la même page : rien à recharger
-    if (ici() === pageAffichee) return;
+    // une ancre de la même page : rien à recharger, seulement la position notée à retrouver
+    if (ici() === pageAffichee) {
+      const ancre = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      if (history.state?.defilement == null && ancre) ancre.scrollIntoView();
+      else scrollTo(0, history.state?.defilement ?? 0);
+      return;
+    }
     naviguer(new URL(location.href), { historique: 'aucun', memePage: false, defilement: history.state?.defilement ?? 0 });
   });
 }
