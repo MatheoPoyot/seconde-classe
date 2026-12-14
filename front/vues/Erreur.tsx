@@ -13,7 +13,7 @@ export function Erreur({ titre, texte }: { titre: string; texte: string }) {
           <EmptyDescription className="text-base">{texte}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button asChild><a href="/">Retour aux annonces</a></Button>
+          <Button asChild><a href="/annonces">Retour aux annonces</a></Button>
         </EmptyContent>
       </Empty>
     </Page>

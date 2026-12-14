@@ -55,11 +55,11 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
     <Page className="gap-5">
       <Breadcrumb>
         <BreadcrumbList className="text-base">
-          <BreadcrumbItem><BreadcrumbLink href="/" className="inline-flex min-h-11 items-center">Annonces</BreadcrumbLink></BreadcrumbItem>
+          <BreadcrumbItem><BreadcrumbLink href="/annonces" className="inline-flex min-h-11 items-center">Annonces</BreadcrumbLink></BreadcrumbItem>
           <BreadcrumbSeparator />
           {categorie && (
             <>
-              <BreadcrumbItem><BreadcrumbLink href={`/?cat=${categorie.id}`} className="inline-flex min-h-11 items-center">{categorie.nom}</BreadcrumbLink></BreadcrumbItem>
+              <BreadcrumbItem><BreadcrumbLink href={`/annonces?cat=${categorie.id}`} className="inline-flex min-h-11 items-center">{categorie.nom}</BreadcrumbLink></BreadcrumbItem>
               <BreadcrumbSeparator className="hidden sm:block" />
             </>
           )}

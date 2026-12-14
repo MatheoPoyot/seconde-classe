@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { BellRing, Gift, Handshake, Heart, MessageCircle, School, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
+import { BellRing, Heart, School, Search, SlidersHorizontal, X } from 'lucide-react';
 import { CATEGORIES, ETATS, NIVEAUX, PAR_PAGE, pluriel, versRecherche } from '../../commun.js';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
@@ -24,15 +24,12 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
   const compteurs = useCompteurs();
   const lien = (changements: Partial<Recherche>) => {
     const qs = versRecherche({ ...p, page: 1, ...changements });
-    return qs ? `/?${qs}` : '/';
+    return qs ? `/annonces?${qs}` : '/annonces';
   };
   const retour = lien({ page: p.page });
   const situe = Boolean(moi?.situe);
   const nbFiltres = Number(p.type !== 'tout') + Number(Boolean(p.niveau)) + p.etats.length + Number(Boolean(p.prixMax));
   const pages = Math.ceil(total / PAR_PAGE);
-  const accueil = p.page === 1 && !p.q && !p.cat && !p.favoris && !p.etab && !p.alerte && nbFiltres === 0;
-  // sans le bandeau (h1 « Une seconde rentrée »), le nombre d'annonces est le titre de la page
-  const Titre = accueil ? 'h2' : 'h1';
   const prefixe = `${p.favoris ? 'Favoris : ' : ''}${p.etab === 'mes' ? 'Mes établissements : ' : nomEtab ? `${nomEtab} : ` : ''}`;
 
   // Les filtres s'appliquent dès qu'on les change (évènement « change » natif : pas à chaque touche).
@@ -70,7 +67,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
   }, []);
 
   const barre = (
-    <form id="recherche" action="/" method="get" role="search" className="flex flex-col gap-3 sm:flex-row sm:items-end">
+    <form id="recherche" action="/annonces" method="get" role="search" className="flex flex-col gap-3 sm:flex-row sm:items-end">
       <div className="flex flex-1 flex-col gap-2">
         <label htmlFor="c-q" className="font-bold max-sm:sr-only">Que cherchez-vous ?</label>
         <div className="relative">
@@ -111,18 +108,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
 
   return (
     <Page className="gap-5">
-      {accueil ? (
-        <section className="papier-regle overflow-hidden rounded-2xl border py-5 pr-4 pl-14 sm:py-12 sm:pr-10 sm:pl-24">
-          <h1 className="font-manuscrit text-2xl leading-tight text-primary sm:text-5xl">Une seconde rentrée</h1>
-          {/* sur téléphone, un membre connaît déjà le site : les annonces d'abord */}
-          <p className={cn('mt-2 mb-4 max-w-xl sm:mt-3 sm:mb-6 sm:text-lg', moi && 'max-sm:hidden')}>
-            Les familles <span className="surligne px-0.5">donnent</span> ou revendent leurs fournitures scolaires près de chez vous.
-          </p>
-          {barre}
-        </section>
-      ) : (
-        <section className="rounded-2xl border bg-card p-4 sm:p-5" aria-label="Recherche">{barre}</section>
-      )}
+      <section className="rounded-2xl border bg-card p-4 sm:p-5" aria-label="Recherche">{barre}</section>
 
       <nav aria-label="Catégories" className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         <ul className="flex w-max gap-2 sm:w-auto sm:flex-wrap">
@@ -142,7 +128,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
       </nav>
 
       <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
-        <Titre className="text-xl font-bold md:mr-auto">{`${prefixe}${pluriel(total, 'annonce')}`}</Titre>
+        <h1 className="text-xl font-bold md:mr-auto">{`${prefixe}${pluriel(total, 'annonce')}`}</h1>
         <div className="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:overflow-visible md:px-0 md:pb-0">
           <ul aria-label="Raccourcis" className="flex w-max items-center gap-2 md:w-auto md:flex-wrap">
             <li className="md:hidden">
@@ -227,7 +213,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
             <div className="flex flex-wrap items-center gap-3">
               <Button type="submit" form="recherche" className="max-md:w-full md:hidden">Voir les annonces</Button>
               <Button type="submit" form="recherche" variant="outline" className="max-md:hidden">Appliquer</Button>
-              <a href="/" className="inline-flex min-h-11 items-center font-bold text-bleu underline-offset-4 hover:underline">Effacer les filtres</a>
+              <a href="/annonces" className="inline-flex min-h-11 items-center font-bold text-bleu underline-offset-4 hover:underline">Effacer les filtres</a>
             </div>
           </div>
         </div>
@@ -246,7 +232,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
             </ul>
           )}
           {annonces.length > 0 ? (
-            <GrilleAnnonces annonces={annonces} retour={retour} connecte={Boolean(moi)} nouveaux={nouveaux} balise={accueil ? 'h3' : 'h2'} className="md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3" />
+            <GrilleAnnonces annonces={annonces} retour={retour} connecte={Boolean(moi)} nouveaux={nouveaux} balise="h2" className="md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3" />
           ) : (
             <Empty className="rounded-2xl border border-solid bg-card py-14">
               <EmptyHeader>
@@ -258,7 +244,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
               </EmptyHeader>
               <EmptyContent className="flex-row flex-wrap justify-center">
                 <BoutonAlerte proposition={creerAlerte} connecte={Boolean(moi)} retour={retour} taille="default" />
-                <a href="/" className={buttonVariants({ variant: 'outline' })}>Effacer les filtres</a>
+                <a href="/annonces" className={buttonVariants({ variant: 'outline' })}>Effacer les filtres</a>
               </EmptyContent>
             </Empty>
           )}
@@ -272,38 +258,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
         </section>
       </div>
 
-      {accueil && !moi && <CommentCaMarche />}
     </Page>
   );
 }
 
-function CommentCaMarche() {
-  const etapes = [
-    { Icone: Gift, titre: 'Déposez en deux minutes', texte: 'Une photo, le niveau, un lieu de remise : l’annonce est en ligne. À donner, ou à petit prix.' },
-    { Icone: MessageCircle, titre: 'Discutez sur le site', texte: 'Pas besoin de donner votre numéro : la messagerie suffit pour vous organiser.' },
-    { Icone: Handshake, titre: 'Remise en main propre', texte: 'À la sortie de l’école ou dans un lieu public. Ne payez jamais à l’avance.' },
-  ];
-  return (
-    <section aria-labelledby="comment" className="mt-6 flex flex-col gap-5 rounded-2xl border bg-card p-5 sm:p-8">
-      <h2 id="comment" className="font-manuscrit text-2xl text-primary">Comment ça marche</h2>
-      <ol className="grid gap-5 md:grid-cols-3">
-        {etapes.map(({ Icone, titre, texte }, i) => (
-          <li key={titre} className="flex gap-4">
-            <span className="grid size-12 shrink-0 place-items-center rounded-full bg-surligneur text-foreground"><Icone className="size-6" aria-hidden="true" /></span>
-            <div>
-              <h3 className="font-bold">{`${i + 1}. ${titre}`}</h3>
-              <p className="text-muted-foreground">{texte}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
-      <div className="flex flex-col gap-3 border-t pt-5 sm:flex-row sm:items-center">
-        <p className="flex flex-1 items-start gap-2 text-muted-foreground">
-          <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
-          Réservé aux adultes : un parent publie pour ses enfants. Seuls les membres connectés voient le lieu de remise.
-        </p>
-        <Button asChild size="lg"><a href="/compte?inscription=1">Créer un compte</a></Button>
-      </div>
-    </section>
-  );
-}

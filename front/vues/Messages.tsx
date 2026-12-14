@@ -42,7 +42,7 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
             <EmptyTitle className="text-xl font-bold">Pas encore de conversation</EmptyTitle>
             <EmptyDescription className="text-base">Vos échanges apparaîtront ici dès que vous contacterez quelqu’un.</EmptyDescription>
           </EmptyHeader>
-          <EmptyContent><Button asChild><a href="/"><Search aria-hidden="true" />Chercher une fourniture</a></Button></EmptyContent>
+          <EmptyContent><Button asChild><a href="/annonces"><Search aria-hidden="true" />Chercher une fourniture</a></Button></EmptyContent>
         </Empty>
       </Page>
     );

@@ -3,6 +3,7 @@ import { Cadre, type Courant } from './composants/Cadre';
 import { ContexteCompteurs } from './compteurs';
 import { Horloge } from './horloge';
 import type { Moi } from './types';
+import { Accueil } from './vues/Accueil';
 import { Alertes } from './vues/Alertes';
 import { Annonce } from './vues/Annonce';
 import { Chercher } from './vues/Chercher';
@@ -18,6 +19,7 @@ import { Signaler } from './vues/Signaler';
 
 // Chaque vue reçoit ses props (choisies par server.js) et `moi`.
 const VUES: Record<string, ComponentType<any>> = {
+  accueil: Accueil,
   affiche: Affiche,
   alertes: Alertes,
   annonce: Annonce,

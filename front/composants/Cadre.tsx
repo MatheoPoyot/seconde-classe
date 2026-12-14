@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { useCompteurs } from '../compteurs';
 import type { Moi } from '../types';
 
-export type Courant = 'chercher' | 'donner' | 'messages' | 'compte' | 'alertes' | undefined;
+export type Courant = 'accueil' | 'chercher' | 'donner' | 'messages' | 'compte' | 'alertes' | undefined;
 
 const libelleMessages = (n: number) => (n ? `Messages ${n} non lu${n > 1 ? 's' : ''}` : 'Messages');
 const libelleAlertes = (n: number) => (n ? `Alertes, ${n} nouvelle${n > 1 ? 's' : ''} annonce${n > 1 ? 's' : ''}` : 'Mes alertes');
@@ -28,7 +28,7 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
   const actif = (c: Courant) => (courant === c ? 'page' : undefined);
   const lienEntete = 'inline-flex h-11 items-center gap-2 rounded-lg px-3 font-bold text-foreground transition-colors hover:bg-accent aria-[current=page]:text-primary aria-[current=page]:underline aria-[current=page]:decoration-surligneur aria-[current=page]:decoration-4 aria-[current=page]:underline-offset-8';
   const onglets = [
-    { c: 'chercher' as const, href: '/', texte: 'Chercher', Icone: Search },
+    { c: 'chercher' as const, href: '/annonces', texte: 'Chercher', Icone: Search },
     { c: 'donner' as const, href: '/donner', texte: 'Donner', Icone: Gift },
     { c: 'messages' as const, href: '/messages', texte: 'Messages', Icone: MessageCircle },
     { c: 'compte' as const, href: '/compte', texte: 'Compte', Icone: CircleUser },
@@ -48,14 +48,18 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
               <Bell className="size-6" aria-hidden="true" /><Pastille n={nouveautes} className="absolute top-1 right-0.5" />
             </a>
           )}
-          {courant !== 'chercher' && (
-            <form action="/" method="get" role="search" className="relative ml-4 hidden max-w-sm flex-1 lg:block">
+          {/* la recherche à la place du lien « Chercher » ; pas en double là où la page a déjà la sienne */}
+          {courant !== 'chercher' && courant !== 'accueil' && (
+            <form action="/annonces" method="get" role="search" className="relative ml-4 hidden max-w-sm flex-1 lg:block">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
               <Input type="search" name="q" maxLength={100} placeholder="Calculatrice, manuel de 5e…" aria-label="Rechercher une fourniture" className="pl-9" />
             </form>
           )}
           <nav aria-label="Navigation principale" className="ml-auto hidden items-center gap-1 md:flex">
-            <a href="/" aria-current={actif('chercher')} className={lienEntete}><Search className="size-5" aria-hidden="true" />Chercher</a>
+            {/* entre 768 et 1024 px, la place manque pour le champ : une loupe mène à la recherche */}
+            {courant !== 'chercher' && courant !== 'accueil' && (
+              <a href="/annonces" aria-label="Chercher une fourniture" className={cn(lienEntete, 'lg:hidden')}><Search className="size-5" aria-hidden="true" /></a>
+            )}
             <a href="/messages" aria-current={actif('messages')} aria-label={libelleMessages(nonLus)} className={lienEntete}>
               <MessageCircle className="size-5" aria-hidden="true" />Messages<Pastille n={nonLus} />
             </a>
@@ -89,7 +93,7 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
             <p className="text-muted-foreground">Vos fournitures méritent une seconde rentrée.</p>
           </div>
           <nav aria-label="Pied de page" className="flex flex-wrap gap-x-4 text-muted-foreground">
-            <a href="/" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Chercher</a>
+            <a href="/annonces" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Toutes les annonces</a>
             <a href="/donner" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Donner</a>
             <a href="/compte" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Mon compte</a>
             <a href="/conditions" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Conditions d’utilisation</a>

@@ -55,7 +55,7 @@ export function Etablissement({ e, annonces, adresse, info, moi, alerte }: {
   const suite = `/etablissements/${e.uai}`;
   return (
     <Page className="gap-5">
-      <a href="/" className="inline-flex min-h-11 w-fit items-center gap-2 font-bold text-muted-foreground hover:text-foreground"><ArrowLeft className="size-5" aria-hidden="true" />Retour aux annonces</a>
+      <a href="/annonces" className="inline-flex min-h-11 w-fit items-center gap-2 font-bold text-muted-foreground hover:text-foreground"><ArrowLeft className="size-5" aria-hidden="true" />Retour aux annonces</a>
       <Info info={info} />
       <section className="papier-regle flex flex-col gap-3 rounded-2xl border py-8 pr-5 pl-16 sm:pr-8 sm:pl-24">
         <p className="flex items-center gap-2 text-muted-foreground"><School className="size-5" aria-hidden="true" />{`${e.type} · ${e.commune}`}</p>
@@ -84,7 +84,7 @@ export function Etablissement({ e, annonces, adresse, info, moi, alerte }: {
           <section aria-labelledby="leurs-annonces" className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="leurs-annonces" className="mr-auto text-xl font-bold">Leurs annonces</h2>
-              {e.en_cours > annonces.length && <a href={`/?etab=${e.uai}`} className={lienTexte}>{`Voir les ${e.en_cours} annonces`}</a>}
+              {e.en_cours > annonces.length && <a href={`/annonces?etab=${e.uai}`} className={lienTexte}>{`Voir les ${e.en_cours} annonces`}</a>}
               {alerte && <BoutonAlerte proposition={alerte} connecte retour={`/etablissements/${e.uai}`} libelle="Être prévenu des nouvelles annonces" />}
             </div>
             {annonces.length > 0
