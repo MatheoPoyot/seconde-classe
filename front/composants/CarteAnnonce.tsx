@@ -35,17 +35,18 @@ export function CarteAnnonce({ a, retour, connecte, photo, nouveau = false, bali
           {a.statut === 'reservee' && <Badge variant="outline">Réservé</Badge>}
         </div>
       </div>
-      <div className="flex flex-1 flex-col gap-1 p-3">
+      <div className="flex flex-1 flex-col gap-0.5 p-2.5 sm:gap-1 sm:p-3">
         <Prix mode={a.mode} prix={a.prix} />
         <Titre className="line-clamp-2 leading-snug font-bold">
           <a href={`/annonces/${a.id}`} className="outline-none after:absolute after:inset-0 after:content-['']">{a.titre}</a>
         </Titre>
         <p className="truncate text-sm text-muted-foreground">{`${a.niveau} · ${a.etat}`}</p>
-        <p className="mt-auto flex min-w-0 items-center gap-1 pt-1 text-sm text-muted-foreground">
+        <p className="mt-auto flex min-w-0 items-center gap-1 pt-0.5 text-sm text-muted-foreground sm:pt-1">
           <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="truncate">{lieu}</span>
         </p>
-        <p className="text-xs text-muted-foreground">{quand(a.cree_le)}</p>
+        {/* sur téléphone, la date apporte peu et coûte une ligne par carte */}
+        <p className="text-xs text-muted-foreground max-sm:hidden">{quand(a.cree_le)}</p>
       </div>
       {!a.mien && <BoutonFavori id={a.id} titre={a.titre} favori={a.favori} connecte={connecte} retour={retour} />}
     </article>
