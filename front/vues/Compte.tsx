@@ -27,7 +27,7 @@ export function MotDePasse({ id, nouveau, aide, erreur, label = 'Mot de passe', 
           aria-invalid={erreur ? true : undefined} aria-describedby={note} className={monte ? 'pr-12' : undefined} />
         {monte && (
           <button type="button" onClick={() => setVisible((v) => !v)} aria-pressed={visible} aria-label="Afficher le mot de passe"
-            className="absolute top-0 right-0 grid size-11 place-items-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
+            className="absolute top-0 right-0 grid size-11 place-items-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none">
             {visible ? <EyeOff className="size-5" aria-hidden="true" /> : <Eye className="size-5" aria-hidden="true" />}
           </button>
         )}
@@ -42,13 +42,13 @@ export function Connexion({ inscription, v = {}, erreurs = {}, suite, nonVerifie
   inscription: boolean; v?: { prenom?: string; email?: string; majeur?: boolean }; erreurs?: Erreurs; suite: string; nonVerifie?: boolean; info?: InfoT;
 }) {
   const vers = (insc: boolean) => `/compte?${new URLSearchParams({ ...(insc ? { inscription: '1' } : {}), ...(suite !== '/' ? { suite } : {}) })}`;
-  const onglet = 'inline-flex h-11 flex-1 items-center justify-center rounded-lg px-3 font-bold text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-sm';
+  const onglet = 'inline-flex min-h-11 flex-1 items-center justify-center rounded-lg px-3 text-center text-balance font-bold text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-sm';
   return (
     <Page etroite className="max-w-md">
       <TitrePage intro={suite !== '/' ? 'Connectez-vous pour continuer.' : inscription ? 'Gratuit, réservé aux adultes : un parent publie pour ses enfants.' : 'Content de vous revoir.'}>
         {inscription ? 'Créer un compte' : 'Se connecter'}
       </TitrePage>
-      <nav aria-label="Compte" className="flex gap-1 rounded-xl bg-muted p-1">
+      <nav aria-label="Compte" className="flex flex-wrap gap-1 rounded-xl bg-muted p-1">
         <a href={vers(false)} aria-current={inscription ? undefined : 'page'} className={onglet}>Se connecter</a>
         <a href={vers(true)} aria-current={inscription ? 'page' : undefined} className={onglet}>Créer un compte</a>
       </nav>

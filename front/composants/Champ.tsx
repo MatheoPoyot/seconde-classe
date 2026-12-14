@@ -54,7 +54,7 @@ export function Coche({ children, className, ...reste }: { children: ReactNode; 
     <label className={`flex min-h-11 items-center gap-3 ${className ?? ''}`}>
       <input
         type="checkbox"
-        className="size-5 shrink-0 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className="size-5 shrink-0 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
         {...reste}
       />
       <span>{children}</span>

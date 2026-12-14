@@ -38,11 +38,11 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
   const connexion = `/compte?suite=${encodeURIComponent(`/annonces/${a.id}`)}`;
 
   const contact = a.conv_id ? (
-    <Button asChild size="lg" className="w-full max-md:flex-1"><a href={`/messages/${a.conv_id}`}><MessageCircle aria-hidden="true" />{`Voir la conversation avec ${a.vendeur_prenom}`}</a></Button>
+    <Button asChild size="lg" className="w-full max-md:order-last max-md:min-w-0 max-md:flex-[1_1_10rem]"><a href={`/messages/${a.conv_id}`}><MessageCircle aria-hidden="true" />{`Voir la conversation avec ${a.vendeur_prenom}`}</a></Button>
   ) : !moi ? (
-    <Button asChild size="lg" className="w-full max-md:flex-1"><a href={connexion}><MessageCircle aria-hidden="true" />{`Contacter ${a.vendeur_prenom}`}</a></Button>
+    <Button asChild size="lg" className="w-full max-md:order-last max-md:min-w-0 max-md:flex-[1_1_10rem]"><a href={connexion}><MessageCircle aria-hidden="true" />{`Contacter ${a.vendeur_prenom}`}</a></Button>
   ) : (
-    <Repli variante="default" className="max-md:flex-1" titre={`Écrire à ${a.vendeur_prenom}`} description="Convenez d’un lieu public et d’un moment pour la remise."
+    <Repli variante="default" className="max-md:order-last max-md:min-w-0 max-md:flex-[1_1_10rem]" titre={`Écrire à ${a.vendeur_prenom}`} description="Convenez d’un lieu public et d’un moment pour la remise."
       declencheur={<><MessageCircle aria-hidden="true" />{`Contacter ${a.vendeur_prenom}`}</>}>
       <form method="post" action={`/annonces/${a.id}/contacter`} className="flex flex-col gap-4">
         <Champ label="Votre message" name="texte" multiligne rows={4} maxLength={2000} defaultValue="Bonjour, cet objet est-il toujours disponible ?" />
@@ -100,8 +100,8 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
             </p>
           )}
           {(a.mien || (!terminee && !a.cachee)) && (
-            // sur téléphone, les actions restent au-dessus des onglets, à portée du pouce
-            <div data-barre-actions className="flex flex-col gap-3 pt-1 max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:flex-row max-md:items-center max-md:border-t max-md:bg-card/95 max-md:px-4 max-md:py-2.5 max-md:backdrop-blur">
+            // sur téléphone, les actions restent au-dessus des onglets, à portée du pouce ; avec un grand texte, « Contacter » passe sur sa ligne
+            <div data-barre-actions className="flex flex-col gap-3 pt-1 max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:flex-row max-md:flex-wrap max-md:items-center max-md:justify-between max-md:border-t max-md:bg-card/95 max-md:px-4 max-md:py-2.5 max-md:backdrop-blur">
               <Prix mode={a.mode} prix={a.prix} className="shrink-0 md:hidden" />
               {a.mien ? (
                 <Button asChild size="lg" className="w-full max-md:flex-1"><a href={`/donner?modifier=${a.id}`}><Pencil aria-hidden="true" />Modifier l’annonce</a></Button>

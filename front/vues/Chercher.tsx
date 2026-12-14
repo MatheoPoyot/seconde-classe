@@ -148,7 +148,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
             <li className="md:hidden">
               {/* autoComplete : après Retour, le navigateur ne rouvre pas le panneau sur les résultats */}
               <input type="checkbox" id="c-voir-filtres" className="peer sr-only" aria-controls="filtres" autoComplete="off" />
-              <label htmlFor="c-voir-filtres" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'cursor-pointer peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50', nbFiltres > 0 && 'border-primary bg-primary/10')}>
+              <label htmlFor="c-voir-filtres" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'cursor-pointer peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring', nbFiltres > 0 && 'border-primary bg-primary/10')}>
                 <SlidersHorizontal aria-hidden="true" />{`Filtres${nbFiltres ? ` (${nbFiltres})` : ''}`}
               </label>
             </li>
@@ -246,7 +246,7 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
             </ul>
           )}
           {annonces.length > 0 ? (
-            <GrilleAnnonces annonces={annonces} retour={retour} connecte={Boolean(moi)} nouveaux={nouveaux} className="md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3" />
+            <GrilleAnnonces annonces={annonces} retour={retour} connecte={Boolean(moi)} nouveaux={nouveaux} balise={accueil ? 'h3' : 'h2'} className="md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3" />
           ) : (
             <Empty className="rounded-2xl border border-solid bg-card py-14">
               <EmptyHeader>

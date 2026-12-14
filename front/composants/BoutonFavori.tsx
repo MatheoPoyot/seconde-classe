@@ -17,7 +17,7 @@ export function BoutonFavori({ id, titre, favori: auDepart, connecte, retour, la
   const classe = large
     // sur téléphone, dans la barre d'actions de l'annonce : le cœur seul
     ? cn(buttonVariants({ variant: 'outline', size: 'lg' }), 'w-full max-md:size-12 max-md:px-0')
-    : 'grid size-11 place-items-center rounded-full bg-card/95 text-foreground shadow-sm transition-colors hover:text-destructive focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none';
+    : 'grid size-11 place-items-center rounded-full bg-card/95 text-foreground shadow-sm transition-colors hover:text-destructive focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none';
   const texte = favori ? 'Retirer des favoris' : 'Ajouter aux favoris';
   // sur une carte, le cœur flotte en haut à droite de la photo
   const position = large ? 'max-md:shrink-0' : 'absolute top-2 right-2 z-10';

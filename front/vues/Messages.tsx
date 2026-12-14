@@ -49,7 +49,8 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
   }
   return (
     <Page>
-      <TitrePage className={ouverte ? 'hidden md:flex' : undefined}>Messages</TitrePage>
+      {/* sur téléphone, la conversation prend l'écran : le titre reste pour les lecteurs d'écran */}
+      <TitrePage className={ouverte ? 'max-md:sr-only' : undefined}>Messages</TitrePage>
       <Info info={info} />
       <div className="grid gap-4 md:grid-cols-[18rem_minmax(0,1fr)] md:gap-6">
         <nav aria-label="Conversations" className={cn('flex-col gap-1', ouverte ? 'hidden md:flex' : 'flex')}>

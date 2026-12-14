@@ -213,7 +213,7 @@ if (!url) {
     r = await noe(`/annonces/${calc}/contacter`, form({ texte: 'Bonjour, toujours disponible ?' }));
     assert.match(r.lieu, /^\/messages\/\d+#fin$/);
     const conv = r.lieu.match(/\d+/)[0];
-    assert.match((await ines('/')).page, /Messages, 1 non lu/);
+    assert.match((await ines('/')).page, /Messages 1 non lu/);
     r = await ines(`/messages/${conv}`);
     assert.match(r.page, /toujours disponible/);
     assert.doesNotMatch((await ines('/')).page, /non lu/);
@@ -549,6 +549,22 @@ if (!url) {
     // un lien expiré ne sert plus
     await db.query(`UPDATE jetons SET expire_le = now() - interval '1 minute' WHERE utilisateur_id = (SELECT id FROM utilisateurs WHERE email = 'uma@exemple.fr')`);
     assert.match((await visiteur()(lienRecu('uma@exemple.fr', '/compte/verifier'))).page, /déjà servi, ou il a expiré/);
+  });
+
+  test('avant la bêta : le prénom ne fait pas passer de publicité dans l’e-mail d’activation', async () => {
+    const depuis = envoyes.length;
+    for (const prenom of ['Gagnez 500 € sur https://arnaque.fr', 'Lou\nVisitez arnaque point fr']) {
+      const r = await visiteur()('/compte/inscription', form({ prenom, email: 'pub@exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+      assert.equal(r.statut, 400, prenom);
+      assert.match(r.page, /que des lettres, des espaces/);
+    }
+    assert.equal(envoyes.length, depuis, 'aucun e-mail envoyé');
+    assert.equal(await compterOu('utilisateurs', 'email = $1', ['pub@exemple.fr']), 0);
+    // prénoms composés, avec apostrophe ou accents : acceptés, à l'inscription comme dans le profil
+    const jp = visiteur();
+    await inscrire(jp, 'Jean-Pierre', 'jp@exemple.fr', 'motdepasse1');
+    assert.equal((await jp('/compte/profil', form({ prenom: 'D’Artagnan Inès', ville: '' }))).lieu, '/compte?info=profil');
+    assert.equal((await jp('/compte/profil', form({ prenom: 'www.arnaque.fr', ville: '' }))).statut, 400);
   });
 
   test('e-mails : mot de passe et adresse', async () => {

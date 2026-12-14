@@ -13,12 +13,15 @@ export const distance = (km: string | null) => (km == null ? null : Number(km) <
 // Une annonce dans une grille. Toute la carte mène à l'annonce ; le cœur est un bouton à part.
 // `photo` : une adresse locale (blob:) pour l'aperçu pendant le dépôt.
 // `nouveau` : arrivée depuis la dernière visite d'une alerte.
-export function CarteAnnonce({ a, retour, connecte, photo, nouveau = false }: { a: Carte; retour: string; connecte: boolean; photo?: string; nouveau?: boolean }) {
+// `balise` : le niveau du titre de la carte, un cran sous le titre de la section (h2 sous le h1 d'une page de résultats).
+export function CarteAnnonce({ a, retour, connecte, photo, nouveau = false, balise: Titre = 'h3' }: {
+  a: Carte; retour: string; connecte: boolean; photo?: string; nouveau?: boolean; balise?: 'h2' | 'h3';
+}) {
   const quand = useQuand();
   // court, pour tenir sur une ligne dans une carte de téléphone
   const lieu = [a.ville, a.km == null ? null : Number(a.km) < 1 ? '< 1 km' : `${a.km} km`].filter(Boolean).join(' · ');
   return (
-    <article id={`a-${a.id}`} className="group relative flex flex-col overflow-hidden rounded-2xl border bg-card transition-shadow duration-200 focus-within:ring-[3px] focus-within:ring-ring/50 hover:shadow-md">
+    <article id={`a-${a.id}`} className="group relative flex flex-col overflow-hidden rounded-2xl border bg-card transition-shadow duration-200 focus-within:ring-[3px] focus-within:ring-ring hover:shadow-md">
       <div className="relative aspect-[4/3] overflow-hidden bg-muted">
         {photo || a.photo_v ? (
           <img src={photo ?? urlPhoto(a, 'mini')} alt="" loading="lazy" width={480} height={360} className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.02]" />
@@ -34,9 +37,9 @@ export function CarteAnnonce({ a, retour, connecte, photo, nouveau = false }: { 
       </div>
       <div className="flex flex-1 flex-col gap-1 p-3">
         <Prix mode={a.mode} prix={a.prix} />
-        <h3 className="line-clamp-2 leading-snug font-bold">
+        <Titre className="line-clamp-2 leading-snug font-bold">
           <a href={`/annonces/${a.id}`} className="outline-none after:absolute after:inset-0 after:content-['']">{a.titre}</a>
-        </h3>
+        </Titre>
         <p className="truncate text-sm text-muted-foreground">{`${a.niveau} · ${a.etat}`}</p>
         <p className="mt-auto flex min-w-0 items-center gap-1 pt-1 text-sm text-muted-foreground">
           <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
@@ -49,12 +52,12 @@ export function CarteAnnonce({ a, retour, connecte, photo, nouveau = false }: { 
   );
 }
 
-export function GrilleAnnonces({ annonces, retour, connecte, className, nouveaux = [] }: {
-  annonces: Carte[]; retour: string; connecte: boolean; className?: string; nouveaux?: number[];
+export function GrilleAnnonces({ annonces, retour, connecte, className, nouveaux = [], balise }: {
+  annonces: Carte[]; retour: string; connecte: boolean; className?: string; nouveaux?: number[]; balise?: 'h2' | 'h3';
 }) {
   return (
     <div className={cn('grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4', className)}>
-      {annonces.map((a) => <CarteAnnonce key={a.id} a={a} retour={retour} connecte={connecte} nouveau={nouveaux.includes(a.id)} />)}
+      {annonces.map((a) => <CarteAnnonce key={a.id} a={a} retour={retour} connecte={connecte} nouveau={nouveaux.includes(a.id)} balise={balise} />)}
     </div>
   );
 }
