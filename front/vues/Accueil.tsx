@@ -1,6 +1,7 @@
 import { Ban, Gift, Handshake, HandCoins, MessageCircle, Search, ShieldCheck, Truck } from 'lucide-react';
 import { CATEGORIES } from '../../commun.js';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Page } from '../composants/Cadre';
 import { GrilleAnnonces } from '../composants/CarteAnnonce';
@@ -8,14 +9,15 @@ import { IconeCategorie } from '../composants/IconeCategorie';
 import { Info } from '../composants/Info';
 import type { Carte, Info as InfoT, Moi } from '../types';
 
-// La page d'accueil : chercher, comprendre comment ça marche et les règles importantes, voir les dernières annonces.
+// La page d'accueil. Sur téléphone, on vient voir ce qu'il y a près de chez soi : la recherche, les catégories
+// et les annonces d'abord ; le fonctionnement et les règles ensuite, pour les visiteurs seulement.
 export function Accueil({ annonces, info, moi }: { annonces: Carte[]; info?: InfoT; moi: Moi | null }) {
   return (
-    <Page className="gap-8">
+    <Page className="gap-6 sm:gap-8">
       <Info info={info} />
-      <section className="papier-regle overflow-hidden rounded-2xl border py-5 pr-4 pl-14 sm:py-12 sm:pr-10 sm:pl-24">
+      <section className="papier-regle overflow-hidden rounded-2xl border py-4 pr-4 pl-14 sm:py-12 sm:pr-10 sm:pl-24">
         <h1 className="font-manuscrit text-2xl leading-tight text-primary sm:text-5xl">Une seconde rentrée</h1>
-        <p className="mt-2 mb-4 max-w-xl sm:mt-3 sm:mb-6 sm:text-lg">
+        <p className={cn('mt-1 mb-3 max-w-xl sm:mt-3 sm:mb-6 sm:text-lg', moi && 'max-sm:sr-only')}>
           Les familles <span className="surligne px-0.5">donnent</span> ou revendent leurs fournitures scolaires près de chez vous.
         </p>
         <form action="/annonces" method="get" role="search" className="flex max-w-2xl gap-2">
@@ -28,30 +30,34 @@ export function Accueil({ annonces, info, moi }: { annonces: Carte[]; info?: Inf
         </form>
       </section>
 
-      <nav aria-label="Catégories" className="-mx-4 -mt-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
-        <ul className="flex w-max gap-2 sm:w-auto sm:flex-wrap">
-          {CATEGORIES.map((c) => (
+      {/* sur téléphone, toutes les catégories d'un coup d'œil, en tuiles ; en ligne sur grand écran */}
+      <nav aria-label="Catégories">
+        <ul className="grid grid-cols-4 gap-2 sm:flex sm:flex-wrap">
+          {[{ id: '', nom: 'Tout voir' }, ...CATEGORIES].map((c) => (
             <li key={c.id}>
-              <a href={`/annonces?cat=${c.id}`} className="inline-flex h-11 items-center gap-2 rounded-full border border-input bg-card px-4 font-bold whitespace-nowrap transition-colors hover:bg-accent">
-                <IconeCategorie id={c.id} className="size-5" />{c.nom}
+              <a href={c.id ? `/annonces?cat=${c.id}` : '/annonces'}
+                className="flex h-full min-h-11 flex-col items-center justify-center gap-1 rounded-xl border border-input bg-card px-1 py-2 text-center text-xs leading-tight font-bold transition-colors hover:bg-accent sm:h-11 sm:flex-row sm:gap-2 sm:rounded-full sm:px-4 sm:py-0 sm:text-base sm:whitespace-nowrap">
+                <IconeCategorie id={c.id} className="size-6 text-primary sm:size-5 sm:text-current" />{c.nom}
               </a>
             </li>
           ))}
         </ul>
       </nav>
 
-      <CommentCaMarche moi={moi} />
-      <ASavoir />
-
       {annonces.length > 0 && (
-        <section aria-labelledby="dernieres" className="flex flex-col gap-4">
+        <section aria-labelledby="dernieres" className="flex flex-col gap-3 sm:gap-4">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4">
             <h2 id="dernieres" className="text-xl font-bold">Dernières annonces</h2>
-            <a href="/annonces" className="inline-flex min-h-11 items-center font-bold text-bleu underline-offset-4 hover:underline">Voir toutes les annonces</a>
+            <a href="/annonces" className="inline-flex min-h-11 items-center font-bold text-bleu underline-offset-4 hover:underline">Tout voir</a>
           </div>
           <GrilleAnnonces annonces={annonces} retour="/" connecte={Boolean(moi)} balise="h3" className="md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3" />
+          <a href="/annonces" className={cn(buttonVariants({ variant: 'outline', size: 'lg' }), 'sm:hidden')}>Voir toutes les annonces</a>
         </section>
       )}
+
+      {/* un membre connaît déjà le fonctionnement : il ne garde que ses annonces */}
+      {!moi && <CommentCaMarche moi={moi} />}
+      {!moi && <ASavoir />}
     </Page>
   );
 }
@@ -63,12 +69,12 @@ function CommentCaMarche({ moi }: { moi: Moi | null }) {
     { Icone: Handshake, titre: 'Remise en main propre', texte: 'À la sortie de l’école ou dans un lieu public. Ne payez jamais à l’avance.' },
   ];
   return (
-    <section aria-labelledby="comment" className="flex flex-col gap-5 rounded-2xl border bg-card p-5 sm:p-8">
+    <section aria-labelledby="comment" className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:gap-5 sm:p-8">
       <h2 id="comment" className="font-manuscrit text-2xl text-primary">Comment ça marche</h2>
-      <ol className="grid gap-5 md:grid-cols-3">
+      <ol className="grid gap-4 md:grid-cols-3 md:gap-5">
         {etapes.map(({ Icone, titre, texte }, i) => (
           <li key={titre} className="flex gap-4">
-            <span className="grid size-12 shrink-0 place-items-center rounded-full bg-surligneur text-foreground"><Icone className="size-6" aria-hidden="true" /></span>
+            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-surligneur text-foreground sm:size-12"><Icone className="size-5 sm:size-6" aria-hidden="true" /></span>
             <div>
               <h3 className="font-bold">{`${i + 1}. ${titre}`}</h3>
               <p className="text-muted-foreground">{texte}</p>
@@ -102,10 +108,10 @@ function ASavoir() {
       <h2 id="a-savoir" className="font-manuscrit text-2xl text-primary">À savoir</h2>
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {points.map(({ Icone, titre, texte }) => (
-          <li key={titre} className="flex flex-col gap-2 rounded-2xl border bg-card p-5">
-            <Icone className="size-6 text-primary" aria-hidden="true" />
+          <li key={titre} className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 sm:flex sm:flex-col sm:gap-2 sm:rounded-2xl sm:border sm:bg-card sm:p-5">
+            <Icone className="mt-0.5 size-5 text-primary sm:mt-0 sm:size-6" aria-hidden="true" />
             <h3 className="font-bold">{titre}</h3>
-            <p className="text-muted-foreground">{texte}</p>
+            <p className="col-start-2 text-muted-foreground">{texte}</p>
           </li>
         ))}
       </ul>
