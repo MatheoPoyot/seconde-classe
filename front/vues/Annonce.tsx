@@ -1,4 +1,4 @@
-import { Flag, MapPin, MessageCircle, Pencil, School, Send, ShieldCheck, Star } from 'lucide-react';
+import { ArrowLeft, Expand, Flag, MapPin, MessageCircle, Pencil, School, Send, ShieldCheck, Star } from 'lucide-react';
 import { article, CATEGORIES, MOTIFS, urlPhoto } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
@@ -52,8 +52,14 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
   );
 
   return (
-    <Page className="gap-5">
-      <Breadcrumb>
+    <Page className="gap-5 max-sm:gap-4">
+      {/* sur téléphone : une flèche qui revient aux résultats tels qu'on les a laissés (recherche, filtres, défilement) */}
+      <a href={categorie ? `/annonces?cat=${categorie.id}` : '/annonces'}
+        onClick={(e) => { if (history.state?.interne) { e.preventDefault(); history.back(); } }}
+        className="-my-2 inline-flex min-h-11 w-fit items-center gap-2 font-bold text-bleu sm:hidden">
+        <ArrowLeft className="size-5" aria-hidden="true" />Retour aux annonces
+      </a>
+      <Breadcrumb className="max-sm:hidden">
         <BreadcrumbList className="text-base">
           <BreadcrumbItem><BreadcrumbLink href="/annonces" className="inline-flex min-h-11 items-center">Annonces</BreadcrumbLink></BreadcrumbItem>
           <BreadcrumbSeparator />
@@ -69,9 +75,15 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
       <Info info={info} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-8">
-        <div className="relative aspect-[4/3] overflow-hidden rounded-2xl border bg-muted">
+        <div className="relative aspect-[4/3] overflow-hidden rounded-2xl border bg-muted max-sm:-mx-4 max-sm:rounded-none max-sm:border-x-0">
           {a.photo_v ? (
-            <img src={urlPhoto(a)} alt={a.titre} width={1600} height={1200} className="size-full object-contain" />
+            // la photo en grand, avec le zoom du navigateur
+            <a href={urlPhoto(a)} target="_blank" className="group block size-full">
+              <img src={urlPhoto(a)} alt={a.titre} width={1600} height={1200} className="size-full object-contain" />
+              <span className="absolute right-2 bottom-2 inline-flex items-center gap-1.5 rounded-full bg-background/90 px-3 py-1.5 text-sm font-bold shadow-sm group-hover:bg-background">
+                <Expand className="size-4" aria-hidden="true" />Agrandir<span className="sr-only"> la photo (nouvel onglet)</span>
+              </span>
+            </a>
           ) : (
             <div className="papier-regle flex size-full items-center justify-center text-muted-foreground/60">
               <IconeCategorie id={a.categorie} className="size-32" strokeWidth={1} />
@@ -79,7 +91,7 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
           )}
         </div>
 
-        <section aria-labelledby="titre-annonce" className="flex flex-col gap-4 self-start rounded-2xl border bg-card p-5">
+        <section aria-labelledby="titre-annonce" className="flex flex-col gap-3 self-start rounded-2xl border bg-card p-4 sm:gap-4 sm:p-5">
           {a.cachee && <Info info={['Cette annonce est masquée par la modération : les autres membres ne la voient plus.', 'erreur']} />}
           <div className="flex flex-wrap gap-2">
             <Badge variant="outline">{a.niveau}</Badge>
@@ -88,7 +100,8 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
             {terminee && <Badge>{a.mode === 'don' ? 'Donné' : 'Vendu'}</Badge>}
           </div>
           <h1 id="titre-annonce" className="text-2xl leading-tight font-bold">{a.titre}</h1>
-          <Prix mode={a.mode} prix={a.prix} grand />
+          {/* sur téléphone, la barre d'actions montre déjà le prix */}
+          <Prix mode={a.mode} prix={a.prix} grand className={a.mien || (!terminee && !a.cachee) ? 'max-md:hidden' : undefined} />
           <p className="flex items-start gap-1.5 text-muted-foreground">
             <MapPin className="mt-1 size-4 shrink-0" aria-hidden="true" />
             {[a.ville, distance(a.km), quand(a.cree_le)].filter(Boolean).join(' · ')}
@@ -98,6 +111,14 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
               <School className="mt-1 size-4 shrink-0 text-primary" aria-hidden="true" />
               <span>{`Pour les familles ${article(a.etab_nom)}`}<a href={`/etablissements/${a.uai}`} className="font-bold text-bleu underline-offset-4 hover:underline">{a.etab_nom}</a>{` (${a.etab_commune})`}</span>
             </p>
+          )}
+          {!a.mien && (
+            // sur téléphone, la personne à qui l'on va écrire, juste au-dessus du bouton (le détail est plus bas)
+            <a href="#vendeur" className="flex items-center gap-2 border-t pt-3 md:hidden">
+              <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-primary-foreground">{a.vendeur_prenom.slice(0, 1).toUpperCase()}</span>
+              <span className="font-bold">{a.vendeur_prenom}</span>
+              <span className="truncate text-sm text-muted-foreground">{note}</span>
+            </a>
           )}
           {(a.mien || (!terminee && !a.cachee)) && (
             // sur téléphone, les actions prennent la place des onglets, à portée du pouce ; avec un grand texte, « Contacter » passe sur sa ligne
@@ -120,7 +141,7 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
             <h2 id="description" className="text-xl font-bold">Description</h2>
             <p className="whitespace-pre-line">{a.description}</p>
           </section>
-          <section aria-labelledby="remise" className="flex flex-col gap-2">
+          <section aria-labelledby="remise" className="flex flex-col gap-2 max-md:order-first">
             <h2 id="remise" className="text-xl font-bold">Remise</h2>
             {moi ? (
               <p className="flex items-start gap-1.5 whitespace-pre-line"><MapPin className="mt-1 size-4 shrink-0 text-primary" aria-hidden="true" />{a.remise}</p>
@@ -131,7 +152,7 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
         </div>
 
         <aside className="flex flex-col gap-4" aria-label="Le vendeur et la sécurité">
-          <div className="flex items-center gap-3 rounded-2xl border bg-card p-4">
+          <div id="vendeur" className="flex scroll-mt-20 items-center gap-3 rounded-2xl border bg-card p-4">
             <span aria-hidden="true" className="grid size-12 shrink-0 place-items-center rounded-full bg-primary text-lg font-bold text-primary-foreground">
               {a.vendeur_prenom.slice(0, 1).toUpperCase()}
             </span>

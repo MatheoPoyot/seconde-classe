@@ -96,9 +96,10 @@ async function naviguer(url: URL, options: Options): Promise<void> {
 
   if (historique === 'ajouter') {
     sauverDefilement();
-    history.pushState({ defilement: 0 }, '', url);
+    // interne : la page d'avant est sur le site, un bouton « Retour » peut y revenir par l'historique
+    history.pushState({ defilement: 0, interne: true }, '', url);
   } else if (historique === 'remplacer') {
-    history.replaceState({ defilement: scrollY }, '', url);
+    history.replaceState({ defilement: scrollY, interne: history.state?.interne }, '', url);
   }
   pageAffichee = ici();
   const h1 = () => document.querySelector('#contenu h1')?.textContent;
