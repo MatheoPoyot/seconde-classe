@@ -551,6 +551,22 @@ if (!url) {
     assert.match((await visiteur()(lienRecu('uma@exemple.fr', '/compte/verifier'))).page, /déjà servi, ou il a expiré/);
   });
 
+  test('avant la bêta : le prénom ne fait pas passer de publicité dans l’e-mail d’activation', async () => {
+    const depuis = envoyes.length;
+    for (const prenom of ['Gagnez 500 € sur https://arnaque.fr', 'Lou\nVisitez arnaque point fr']) {
+      const r = await visiteur()('/compte/inscription', form({ prenom, email: 'pub@exemple.fr', mdp: 'motdepasse1', majeur: 'oui' }));
+      assert.equal(r.statut, 400, prenom);
+      assert.match(r.page, /que des lettres, des espaces/);
+    }
+    assert.equal(envoyes.length, depuis, 'aucun e-mail envoyé');
+    assert.equal(await compterOu('utilisateurs', 'email = $1', ['pub@exemple.fr']), 0);
+    // prénoms composés, avec apostrophe ou accents : acceptés, à l'inscription comme dans le profil
+    const jp = visiteur();
+    await inscrire(jp, 'Jean-Pierre', 'jp@exemple.fr', 'motdepasse1');
+    assert.equal((await jp('/compte/profil', form({ prenom: 'D’Artagnan Inès', ville: '' }))).lieu, '/compte?info=profil');
+    assert.equal((await jp('/compte/profil', form({ prenom: 'www.arnaque.fr', ville: '' }))).statut, 400);
+  });
+
   test('e-mails : mot de passe et adresse', async () => {
     const vic = visiteur(), vicAilleurs = visiteur(), anonyme = visiteur();
     await inscrire(vic, 'Vic', 'vic@exemple.fr', 'motdepasse1');

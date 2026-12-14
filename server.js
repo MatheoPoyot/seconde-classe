@@ -40,6 +40,11 @@ const sha = (s) => createHash('sha256').update(s).digest('hex');
 // Une seule adresse, sans rien qu'une messagerie lirait comme une liste ou un commentaire : « a@b.fr,1 » ou « x<a@b.fr> »
 // partiraient vers a@b.fr sous un autre nom, hors de la limite d'e-mails par adresse.
 const EMAIL = /^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+\.[^\s@,;:<>()[\]"\\]+$/;
+// Le prénom part dans l'e-mail d'activation, vers une adresse que tout le monde peut saisir : des lettres seulement,
+// sans lien, chiffre ni retour à la ligne, pour que personne ne fasse envoyer sa publicité par le site.
+const PRENOM = /^\p{L}[\p{L}\p{M} '’-]*$/u;
+const erreurPrenom = (p) => (!p ? 'Indiquez votre prénom.'
+  : PRENOM.test(p) ? null : 'Votre prénom ne peut contenir que des lettres, des espaces, des tirets et des apostrophes.');
 
 const INFOS = new Map(Object.entries({
   alerte: ['Alerte créée. Les nouvelles annonces qui correspondent apparaîtront sous la cloche, en haut de la page.'],
@@ -1255,7 +1260,7 @@ app.post('/compte/inscription', async (req, res) => {
   }
   noter('inscription', ip);
   const erreurs = {};
-  if (!valeurs.prenom) erreurs.prenom = 'Indiquez votre prénom.';
+  if (erreurPrenom(valeurs.prenom)) erreurs.prenom = erreurPrenom(valeurs.prenom);
   if (!EMAIL.test(valeurs.email)) erreurs.email = 'Indiquez une adresse e-mail valide.';
   if (mdp.length < 8 || mdp.length > 200) erreurs.mdp = 'Indiquez un mot de passe de 8 à 200 caractères.';
   if (!valeurs.majeur) erreurs.majeur = 'Seuls les adultes peuvent créer un compte. Un parent peut publier pour son enfant.';
@@ -1373,7 +1378,7 @@ app.post('/compte/deconnexion', async (req, res) => {
 app.post('/compte/profil', connecte, async (req, res) => {
   const valeurs = { prenom: champ(req, 'prenom', 40), ville: champ(req, 'ville', 80) };
   const erreurs = {};
-  if (!valeurs.prenom) erreurs.prenom = 'Indiquez votre prénom.';
+  if (erreurPrenom(valeurs.prenom)) erreurs.prenom = erreurPrenom(valeurs.prenom);
   const lieu = valeurs.ville ? await geocoder(valeurs.ville) : null;
   if (valeurs.ville && lieu === null) erreurs.ville = 'Nous ne trouvons pas cette ville. Vérifiez son orthographe.';
   if (Object.keys(erreurs).length) return pageCompte(req, res, valeurs, erreurs, 400);
