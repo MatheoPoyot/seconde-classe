@@ -49,6 +49,14 @@ function MentionsLegales({ contact }: { contact: string | null }) {
           <li>Icônes Lucide, sous licence ISC.</li>
           <li>Établissements : annuaire de l’éducation, ministère de l’Éducation nationale, sous Licence Ouverte 2.0.</li>
           <li>Communes : API Géo, geo.api.gouv.fr.</li>
+          <li>
+            Photos de la page d’accueil, Wikimedia Commons, redimensionnées :{' '}
+            <a href="https://commons.wikimedia.org/wiki/File:Colored_pencils_lined_up_on_pink_surface.jpg" className={lien}>crayons alignés</a>, Artsy Crafty, CC0 ;{' '}
+            <a href="https://commons.wikimedia.org/wiki/File:School_pencil_cases.jpg" className={lien}>trousses d’écolier</a>, ABX,{' '}
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.fr" className={lien}>CC BY-SA 4.0</a> ;{' '}
+            <a href="https://commons.wikimedia.org/wiki/File:Colored_wood_pencils_25.jpg" className={lien}>pot de crayons de couleur</a>, Pinakpani,{' '}
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.fr" className={lien}>CC BY-SA 4.0</a>.
+          </li>
         </Liste>
       </Section>
     </>
