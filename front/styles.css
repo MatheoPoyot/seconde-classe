@@ -199,7 +199,6 @@ form[aria-busy] :is(button, [type='submit']) {
     border-top: 1px solid var(--border);
     border-radius: 1rem 1rem 0 0;
     background: var(--card);
-    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
     box-shadow: 0 -8px 24px rgb(0 0 0 / 0.15);
   }
   /* Une conversation ouverte occupe tout l'écran : ni pied de page ni onglets, la zone d'écriture reste en bas. */
@@ -209,10 +208,13 @@ form[aria-busy] :is(button, [type='submit']) {
   :root:has([data-conversation]) #contenu {
     padding-bottom: 0;
   }
-  /* Fiche d'annonce : le pied de page se termine au-dessus de la barre d'actions, posée sur les onglets.
-     Assez de place pour la barre sur deux lignes, quand un grand texte fait passer « Contacter » à la ligne. */
+  /* Fiche d'annonce : la barre d'actions remplace les onglets (comme la conversation) ; le pied de page se termine
+     au-dessus d'elle, avec assez de place pour la barre sur deux lignes quand un grand texte fait passer « Contacter » à la ligne. */
+  :root:has([data-barre-actions]) #onglets {
+    display: none;
+  }
   :root:has([data-barre-actions]) #pied {
-    margin-bottom: calc(13.5rem + env(safe-area-inset-bottom));
+    margin-bottom: calc(9rem + env(safe-area-inset-bottom));
   }
 }
 

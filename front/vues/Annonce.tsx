@@ -100,8 +100,8 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
             </p>
           )}
           {(a.mien || (!terminee && !a.cachee)) && (
-            // sur téléphone, les actions restent au-dessus des onglets, à portée du pouce ; avec un grand texte, « Contacter » passe sur sa ligne
-            <div data-barre-actions className="flex flex-col gap-3 pt-1 max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:flex-row max-md:flex-wrap max-md:items-center max-md:justify-between max-md:border-t max-md:bg-card/95 max-md:px-4 max-md:py-2.5 max-md:backdrop-blur">
+            // sur téléphone, les actions prennent la place des onglets, à portée du pouce ; avec un grand texte, « Contacter » passe sur sa ligne
+            <div data-barre-actions className="flex flex-col gap-3 pt-1 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-40 max-md:pb-[calc(0.625rem+env(safe-area-inset-bottom))] max-md:flex-row max-md:flex-wrap max-md:items-center max-md:justify-between max-md:border-t max-md:bg-card/95 max-md:px-4 max-md:py-2.5 max-md:backdrop-blur">
               <Prix mode={a.mode} prix={a.prix} className="shrink-0 md:hidden" />
               {a.mien ? (
                 <Button asChild size="lg" className="w-full max-md:flex-1"><a href={`/donner?modifier=${a.id}`}><Pencil aria-hidden="true" />Modifier l’annonce</a></Button>
