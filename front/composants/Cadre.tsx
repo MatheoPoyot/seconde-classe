@@ -40,7 +40,7 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
       </a>
       <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 print:hidden">
         {/* avec un très grand texte, sur téléphone, le nom passe sur deux lignes plutôt que de pousser la cloche hors de l'écran */}
-        <div className="mx-auto flex min-h-16 w-full max-w-6xl items-center gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex min-h-14 w-full max-w-6xl items-center gap-3 px-4 sm:px-6 md:min-h-16">
           <a href="/" className="min-w-0 rounded-lg font-manuscrit text-xl leading-tight text-primary sm:text-2xl md:shrink-0">Seconde Classe</a>
           {moi && (
             <a href="/alertes" aria-current={actif('alertes')} aria-label={libelleAlertes(nouveautes)}
@@ -87,15 +87,16 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
       <main id="contenu" tabIndex={-1} className="flex-1 pb-24 outline-none md:pb-12 print:pb-0">{children}</main>
 
       <footer id="pied" className="mb-20 border-t bg-card md:mb-0 print:hidden">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-4 py-8 sm:px-6 md:flex-row md:items-center md:justify-between">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-4 py-6 sm:px-6 md:flex-row md:items-center md:justify-between md:py-8">
           <div>
             <p className="font-manuscrit text-lg text-primary">Seconde Classe</p>
             <p className="text-muted-foreground">Vos fournitures méritent une seconde rentrée.</p>
           </div>
           <nav aria-label="Pied de page" className="flex flex-wrap gap-x-4 text-muted-foreground">
-            <a href="/annonces" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Toutes les annonces</a>
-            <a href="/donner" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Donner</a>
-            <a href="/compte" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Mon compte</a>
+            {/* sur téléphone, les onglets font déjà la navigation : le pied ne garde que les pages légales */}
+            <a href="/annonces" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline max-md:hidden">Toutes les annonces</a>
+            <a href="/donner" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline max-md:hidden">Donner</a>
+            <a href="/compte" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline max-md:hidden">Mon compte</a>
             <a href="/conditions" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Conditions d’utilisation</a>
             <a href="/confidentialite" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Confidentialité</a>
             <a href="/mentions-legales" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Mentions légales</a>
@@ -111,9 +112,11 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
                 href={href}
                 aria-current={actif(c)}
                 aria-label={c === 'messages' ? libelleMessages(nonLus) : undefined}
-                className="relative flex h-16 flex-col items-center justify-center gap-0.5 text-xs font-bold text-muted-foreground aria-[current=page]:text-primary"
+                className="group relative flex h-16 flex-col items-center justify-center gap-0.5 text-xs font-bold text-muted-foreground aria-[current=page]:text-primary"
               >
-                <span className={cn('grid place-items-center rounded-full', c === 'donner' ? 'size-9 bg-primary text-primary-foreground' : 'size-9')}>
+                {/* l'onglet actif : une pastille derrière l'icône, pas seulement une couleur de texte */}
+                <span className={cn('grid h-8 place-items-center rounded-full transition-colors',
+                  c === 'donner' ? 'w-12 bg-primary text-primary-foreground' : 'w-14 group-aria-[current=page]:bg-primary/12')}>
                   <Icone className={c === 'donner' ? 'size-5' : 'size-6'} aria-hidden="true" />
                 </span>
                 {texte}

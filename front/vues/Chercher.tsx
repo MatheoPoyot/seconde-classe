@@ -80,14 +80,6 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
           </Button>
         </div>
       </div>
-      {situe && (
-        <div className="flex items-center gap-3 sm:w-44 sm:flex-col sm:items-stretch sm:gap-2">
-          <label htmlFor="c-rayon" className="font-bold">{`Autour de ${moi!.ville}`}</label>
-          <NativeSelect id="c-rayon" name="rayon" defaultValue={p.rayon} className="h-11 sm:h-12">
-            {[['5', 'À 5 km'], ['10', 'À 10 km'], ['25', 'À 25 km'], ['tout', 'Partout']].map(([v, t]) => <NativeSelectOption key={v} value={v}>{t}</NativeSelectOption>)}
-          </NativeSelect>
-        </div>
-      )}
       {p.cat && <input type="hidden" name="cat" value={p.cat} />}
       {p.favoris && <input type="hidden" name="favoris" value="1" />}
       {p.etab && <input type="hidden" name="etab" value={p.etab} />}
@@ -108,7 +100,11 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
 
   return (
     <Page className="gap-5">
-      <section className="rounded-2xl border bg-card p-4 sm:p-5" aria-label="Recherche">{barre}</section>
+      {/* sur téléphone, la recherche reste sous l'en-tête pendant qu'on fait défiler les annonces */}
+      <section aria-label="Recherche"
+        className="rounded-2xl border bg-card p-4 sm:p-5 max-md:sticky max-md:top-14 max-md:z-30 max-md:-mx-4 max-md:-mt-4 max-md:rounded-none max-md:border-0 max-md:border-b max-md:bg-background/95 max-md:px-4 max-md:py-2 max-md:backdrop-blur">
+        {barre}
+      </section>
 
       <nav aria-label="Catégories" className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         <ul className="flex w-max gap-2 sm:w-auto sm:flex-wrap">
@@ -129,14 +125,20 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
 
       <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
         <h1 className="text-xl font-bold md:mr-auto">{`${prefixe}${pluriel(total, 'annonce')}`}</h1>
+        {/* une seule rangée d'outils, qui défile sur téléphone : filtres, tri (appliqué aussitôt), raccourcis */}
         <div className="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:overflow-visible md:px-0 md:pb-0">
-          <ul aria-label="Raccourcis" className="flex w-max items-center gap-2 md:w-auto md:flex-wrap">
+          <ul aria-label="Outils de recherche" className="flex w-max items-center gap-2 md:w-auto md:flex-wrap">
             <li className="md:hidden">
               {/* autoComplete : après Retour, le navigateur ne rouvre pas le panneau sur les résultats */}
               <input type="checkbox" id="c-voir-filtres" className="peer sr-only" aria-controls="filtres" autoComplete="off" />
               <label htmlFor="c-voir-filtres" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'cursor-pointer peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring', nbFiltres > 0 && 'border-primary bg-primary/10')}>
                 <SlidersHorizontal aria-hidden="true" />{`Filtres${nbFiltres ? ` (${nbFiltres})` : ''}`}
               </label>
+            </li>
+            <li className="w-40">
+              <NativeSelect name="tri" form="recherche" defaultValue={p.tri} aria-label="Trier les annonces" className="h-11 text-sm font-bold md:h-9">
+                {[['recent', 'Plus récentes'], ['prix', 'Prix croissant'], ...(situe ? [['proche', 'Plus proches']] : [])].map(([v, t]) => <NativeSelectOption key={v} value={v}>{t}</NativeSelectOption>)}
+              </NativeSelect>
             </li>
             {moi && moi.nb_etablissements > 0 && (
               <li>
@@ -152,7 +154,8 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
                 <Heart aria-hidden="true" />{moi ? `Mes favoris (${compteurs.favoris})` : 'Mes favoris'}
               </a>
             </li>
-            <li><BoutonAlerte proposition={creerAlerte} connecte={Boolean(moi)} retour={retour} /></li>
+            {/* sur téléphone, l'alerte est proposée après les annonces, quand on a parcouru la liste */}
+            <li className="max-md:hidden"><BoutonAlerte proposition={creerAlerte} connecte={Boolean(moi)} retour={retour} /></li>
           </ul>
         </div>
       </div>
@@ -180,20 +183,23 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
         </section>
       )}
 
-      <div className="flex flex-col gap-6 md:flex-row md:items-start">
+      <div className="flex flex-col md:flex-row md:items-start md:gap-6">
         {/* Sur téléphone, la case « Filtres » ouvre ce panneau par le bas (CSS seul, voir styles.css : marche sans JavaScript) ;
             toujours visible sur ordinateur. */}
         <label htmlFor="c-voir-filtres" aria-hidden="true" className="fond-filtres" />
         <div className="md:sticky md:top-20 md:w-64 md:shrink-0 md:rounded-2xl md:border md:bg-card">
-          <div id="filtres" aria-label="Filtres" role="group" tabIndex={-1} className="hidden flex-col gap-5 p-4 outline-none md:flex">
-            <div className="-mb-2 flex items-center justify-between md:hidden">
+          <div id="filtres" aria-label="Filtres" role="group" tabIndex={-1} className="hidden flex-col gap-5 p-4 outline-none max-md:pb-0 md:flex">
+            {/* sur téléphone, le titre et la croix restent en haut du panneau, le bouton de validation en bas */}
+            <div className="flex items-center justify-between md:hidden max-md:sticky max-md:top-0 max-md:z-10 max-md:-mx-4 max-md:-mt-4 max-md:-mb-1 max-md:border-b max-md:bg-card max-md:py-1 max-md:pr-2 max-md:pl-4">
               <p className="text-lg font-bold">Filtres</p>
               <label htmlFor="c-voir-filtres" className="grid size-11 cursor-pointer place-items-center rounded-lg hover:bg-accent">
                 <X className="size-5" aria-hidden="true" /><span className="sr-only">Fermer les filtres</span>
               </label>
             </div>
-            <Selecteur label="Trier par" name="tri" form="recherche" defaultValue={p.tri}
-              options={[['recent', 'Les plus récentes'], ['prix', 'Prix croissant'], ...(situe ? [['proche', 'Les plus proches'] as const] : [])]} />
+            {situe && (
+              <Selecteur label={`Autour de ${moi!.ville}`} name="rayon" id="c-rayon" form="recherche" defaultValue={p.rayon}
+                options={[['5', 'À 5 km'], ['10', 'À 10 km'], ['25', 'À 25 km'], ['tout', 'Partout']]} />
+            )}
             <fieldset className="flex flex-col">
               <legend className="mb-1 font-bold">Type d’annonce</legend>
               {[['tout', 'Toutes'], ['don', 'À donner'], ['vente', 'En vente']].map(([id, nom]) => (
@@ -210,10 +216,10 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
             </fieldset>
             <Champ label="Prix maximum" name="prix_max" type="number" min={0} step="any" inputMode="decimal" form="recherche"
               aide="En euros. Les dons restent affichés." defaultValue={p.prixMax} />
-            <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" form="recherche" className="max-md:w-full md:hidden">Voir les annonces</Button>
+            <div className="flex flex-wrap items-center gap-3 max-md:sticky max-md:bottom-0 max-md:-mx-4 max-md:flex-row-reverse max-md:flex-nowrap max-md:border-t max-md:bg-card max-md:px-4 max-md:pt-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+              <Button type="submit" form="recherche" className="max-md:flex-1 md:hidden">Voir les annonces</Button>
               <Button type="submit" form="recherche" variant="outline" className="max-md:hidden">Appliquer</Button>
-              <a href="/annonces" className="inline-flex min-h-11 items-center font-bold text-bleu underline-offset-4 hover:underline">Effacer les filtres</a>
+              <a href="/annonces" className="inline-flex min-h-11 items-center font-bold text-bleu underline-offset-4 hover:underline max-md:shrink-0">Tout effacer</a>
             </div>
           </div>
         </div>
@@ -247,6 +253,12 @@ export function Chercher({ p, annonces, total, info, nomEtab, moi, nouveaux, ale
                 <a href="/annonces" className={buttonVariants({ variant: 'outline' })}>Effacer les filtres</a>
               </EmptyContent>
             </Empty>
+          )}
+          {annonces.length > 0 && (
+            <div className="flex flex-col items-start gap-3 rounded-2xl border bg-card p-4 md:hidden">
+              <p>Pas encore ce qu’il vous faut ? Soyez prévenu dès qu’une annonce correspond à cette recherche.</p>
+              <BoutonAlerte proposition={creerAlerte} connecte={Boolean(moi)} retour={retour} taille="default" />
+            </div>
           )}
           {pages > 1 && (
             <nav aria-label="Pages" className="flex flex-wrap items-center justify-center gap-3 pt-2">
