@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, Download, Eye, EyeOff, KeyRound, LogOut, Mail, MonitorSmartphone, School, ShieldCheck, Star, Trash2, UserRound, X } from 'lucide-react';
+import { Bell, ChevronDown, ChevronRight, Download, Eye, EyeOff, Gift, Heart, KeyRound, LogOut, Mail, MonitorSmartphone, School, ShieldCheck, Star, Trash2, UserRound, X } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -89,9 +89,25 @@ export function Connexion({ inscription, v = {}, erreurs = {}, suite, nonVerifie
 
 type Avis = { note: number; texte: string; auteur: string };
 
-function Section({ id, titre, intro, Icone, children, className }: {
+function Section({ id, titre, intro, Icone, children, className, repliee }: {
   id: string; titre: string; intro?: string; Icone: typeof Bell; children: React.ReactNode; className?: string;
+  // réglage rare : replié sous son titre (ouvert d'office quand un de ses champs est en erreur)
+  repliee?: { ouverte: boolean };
 }) {
+  if (repliee) {
+    return (
+      <details id={id} open={repliee.ouverte} className={cn('group/section scroll-mt-20 rounded-2xl border bg-card', className)}>
+        <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 px-5 text-lg font-bold sm:px-6 [&::-webkit-details-marker]:hidden">
+          <Icone className="size-5 text-primary" aria-hidden="true" /><h2 id={`${id}-titre`}>{titre}</h2>
+          <ChevronDown className="ml-auto size-5 text-muted-foreground transition-transform group-open/section:rotate-180" aria-hidden="true" />
+        </summary>
+        <div className="flex flex-col gap-4 px-5 pb-5 sm:px-6 sm:pb-6">
+          {intro && <p className="text-muted-foreground">{intro}</p>}
+          {children}
+        </div>
+      </details>
+    );
+  }
   return (
     <section id={id} aria-labelledby={`${id}-titre`} className={cn('flex scroll-mt-20 flex-col gap-4 rounded-2xl border bg-card p-5 sm:p-6', className)}>
       <div className="flex flex-col gap-1">
@@ -110,7 +126,12 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
   v: { prenom: string; ville: string }; erreurs: Erreurs; alertes: { nb: number; nouveautes: number }; avis: Avis[]; info?: InfoT; etablissements: EtablissementCourt[];
   recherche?: string; trouves?: Suggestion[] | null; moi: Moi; email: string; courriels: { messages: boolean; alertes: boolean };
 }) {
-  const rubriques = [['profil', 'Profil'], ['etablissements', 'Mes établissements'], ['alertes', 'Mes alertes'], ['avis', 'Avis reçus'], ['securite', 'Sécurité'], ['courriels', 'E-mails'], ['donnees', 'Mes données'], ['suppression', 'Supprimer mon compte']];
+  const raccourcis = [
+    { href: '/donner/mes', texte: 'Mes annonces', Icone: Gift, detail: '' },
+    { href: '/annonces?favoris=1', texte: 'Mes favoris', Icone: Heart, detail: moi.nb_favoris ? String(moi.nb_favoris) : '' },
+    { href: '/alertes', texte: 'Mes alertes', Icone: Bell, detail: alertes.nouveautes ? `${alertes.nouveautes} nouvelle${alertes.nouveautes > 1 ? 's' : ''}` : alertes.nb ? String(alertes.nb) : '' },
+  ];
+  const rubriques = [['profil', 'Profil'], ['etablissements', 'Mes établissements'], ['avis', 'Avis reçus'], ['securite', 'Sécurité'], ['courriels', 'E-mails'], ['donnees', 'Mes données'], ['suppression', 'Supprimer mon compte']];
   return (
     <Page>
       <TitrePage intro={`Bonjour ${moi.prenom} !`}>Mon compte</TitrePage>
@@ -122,15 +143,31 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
       )}
       <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
         {/* sommaire : une rangée qui défile sur téléphone, une colonne sur grand écran */}
-        <nav aria-label="Rubriques du compte" className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 lg:overflow-visible lg:pb-0">
-          <ul className="flex w-max gap-2 sm:w-auto sm:flex-wrap lg:sticky lg:top-20 lg:flex-col lg:gap-1">
-            {rubriques.map(([id, nom]) => (
-              <li key={id}>
-                <a href={`#${id}`} className="inline-flex h-11 items-center rounded-full border border-input bg-card px-4 text-sm font-bold whitespace-nowrap hover:bg-accent hover:text-foreground lg:flex lg:rounded-lg lg:border-0 lg:bg-transparent lg:px-3 lg:text-base lg:text-muted-foreground">{nom}</a>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        <div className="flex flex-col gap-4 lg:sticky lg:top-20 lg:self-start">
+          {/* ce qu'on vient chercher dans son compte, en tête : ses annonces, ses favoris, ses alertes */}
+          <nav aria-label="Raccourcis du compte">
+            <ul className="divide-y rounded-2xl border bg-card lg:divide-y-0 lg:border-0 lg:bg-transparent">
+              {raccourcis.map(({ href, texte, Icone, detail }) => (
+                <li key={href}>
+                  <a href={href} className="flex min-h-14 items-center gap-3 px-4 font-bold hover:bg-accent lg:min-h-11 lg:rounded-lg lg:px-3">
+                    <Icone className="size-5 shrink-0 text-primary" aria-hidden="true" />{texte}
+                    {detail && <span className="text-sm font-normal text-muted-foreground">{detail}</span>}
+                    <ChevronRight className="ml-auto size-5 text-muted-foreground" aria-hidden="true" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <nav aria-label="Rubriques du compte" className="max-lg:hidden">
+            <ul className="flex flex-col gap-1 border-t pt-3">
+              {rubriques.map(([id, nom]) => (
+                <li key={id}>
+                  <a href={`#${id}`} className="flex h-11 items-center rounded-lg px-3 font-bold text-muted-foreground hover:bg-accent hover:text-foreground">{nom}</a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
 
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="profil" titre="Profil" Icone={UserRound}>
@@ -139,10 +176,7 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
                 <Champ label="Prénom" name="prenom" autoComplete="given-name" maxLength={40} defaultValue={v.prenom} erreur={erreurs.prenom} />
                 <Champ label="Ville" name="ville" autoComplete="address-level2" maxLength={80} aide="Pour chercher les annonces autour de chez vous." defaultValue={v.ville} erreur={erreurs.ville} />
               </div>
-              <div className="flex flex-wrap gap-3">
-                <Button type="submit">Enregistrer</Button>
-                <Button type="submit" variant="outline" formAction="/compte/deconnexion"><LogOut aria-hidden="true" />Se déconnecter</Button>
-              </div>
+              <Button type="submit" className="self-start">Enregistrer</Button>
             </form>
           </Section>
 
@@ -163,17 +197,6 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
             {etablissements.length < 3 && <ChercheEtablissement recherche={recherche} trouves={trouves} />}
           </Section>
 
-          <Section id="alertes" titre="Mes alertes" Icone={Bell}
-            intro="Vos recherches suivies : chaque nouvel objet qui correspond apparaît sous la cloche, en haut de la page.">
-            <div className="flex flex-wrap items-center gap-3">
-              <p className="mr-auto">
-                {alertes.nb === 0 ? 'Aucune alerte pour l’instant.'
-                  : `${alertes.nb} alerte${alertes.nb > 1 ? 's' : ''}${alertes.nouveautes ? `, ${alertes.nouveautes} nouvelle${alertes.nouveautes > 1 ? 's' : ''} annonce${alertes.nouveautes > 1 ? 's' : ''}` : ''}.`}
-              </p>
-              <a href="/alertes" className={buttonVariants({ variant: 'outline' })}><Bell aria-hidden="true" />{alertes.nb ? 'Gérer mes alertes' : 'Créer une alerte'}</a>
-            </div>
-          </Section>
-
           <Section id="avis" titre="Avis reçus" Icone={Star}>
             {avis.length === 0 ? <p>Pas encore d’avis.</p> : (
               <ul className="flex flex-col gap-3">
@@ -189,7 +212,7 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
             )}
           </Section>
 
-          <Section id="securite" titre="Sécurité" Icone={KeyRound}>
+          <Section id="securite" titre="Sécurité" Icone={KeyRound} repliee={{ ouverte: Boolean(erreurs.mdpActuel || erreurs.mdpNouveau || erreurs.emailNouveau || erreurs.mdpEmail) }}>
             <p>{`Adresse e-mail du compte : ${email}`}</p>
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <Repli titre="Changer de mot de passe" description="Vos autres appareils seront déconnectés." className="sm:w-auto"
@@ -214,7 +237,7 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
             </div>
           </Section>
 
-          <Section id="courriels" titre="E-mails" Icone={Mail}
+          <Section id="courriels" titre="E-mails" Icone={Mail} repliee={{ ouverte: false }}
             intro="Les e-mails liés à votre compte (activation, mot de passe, modération) partent toujours. Ceux-ci, vous les choisissez :">
             <form method="post" action="/compte/courriels" className="flex flex-col gap-3">
               <Coche name="messages" value="oui" defaultChecked={courriels.messages}>Quand on m’écrit (au plus un e-mail par heure et par conversation)</Coche>
@@ -223,7 +246,7 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
             </form>
           </Section>
 
-          <Section id="donnees" titre="Mes données" Icone={Download}
+          <Section id="donnees" titre="Mes données" Icone={Download} repliee={{ ouverte: false }}
             intro="Tout ce que le site garde sur vous : compte, annonces, messages, avis, et le journal des adresses de connexion de vos publications.">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <Button asChild variant="outline"><a href="/compte/export" download><Download aria-hidden="true" />Télécharger mes données</a></Button>
@@ -231,7 +254,7 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
             </div>
           </Section>
 
-          <Section id="suppression" titre="Supprimer mon compte" Icone={Trash2} className="border-destructive/30"
+          <Section id="suppression" titre="Supprimer mon compte" Icone={Trash2} className="border-destructive/30" repliee={{ ouverte: Boolean(erreurs.mdpSuppression) }}
             intro="Vos annonces seront effacées. Vos messages resteront chez les personnes avec qui vous échangiez, signés « Membre supprimé ». Vous ne pourrez rien récupérer.">
             <Repli variante="destructive" titre="Supprimer mon compte ?" description="Pour confirmer, indiquez votre mot de passe." ouvert={Boolean(erreurs.mdpSuppression)}
               className="sm:w-fit" declencheur={<><Trash2 aria-hidden="true" />Supprimer mon compte</>}>
@@ -241,6 +264,10 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
               </form>
             </Repli>
           </Section>
+
+          <form method="post" action="/compte/deconnexion" className="flex justify-center">
+            <Button type="submit" variant="ghost"><LogOut aria-hidden="true" />Se déconnecter</Button>
+          </form>
         </div>
       </div>
     </Page>
