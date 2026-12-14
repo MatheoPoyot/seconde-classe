@@ -1,4 +1,4 @@
-import { ArrowLeft, Ban, ChevronDown, Ellipsis, Flag, MessageCircle, Search, Send, ShieldCheck, Star, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Ban, BookmarkCheck, ChevronDown, CircleCheck, Ellipsis, Flag, MessageCircle, Search, Send, ShieldCheck, Star, TriangleAlert } from 'lucide-react';
 import { risques, urlPhoto } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,7 +15,10 @@ import type { Info as InfoT } from '../types';
 type Conversation = {
   id: number; annonce_id: number | null; titre: string | null; mode: string; prix: string | null; avec: string; non_lu: boolean; photo_v: string | null;
   avec_supprime: boolean; je_bloque: boolean; fermee: boolean; signale: boolean;
+  statut: 'active' | 'reservee' | 'terminee' | null; je_vends: boolean | null; maj_le: string; dernier: string | null; dernier_de_moi: boolean | null;
 };
+
+const STATUT = (c: Conversation) => c.statut === 'reservee' ? 'Réservé' : c.statut === 'terminee' ? (c.mode === 'don' ? 'Donné' : 'Vendu') : null;
 type Message = { de_moi: boolean; texte: string; cree_le: string };
 
 function Vignette({ c, className }: { c: Conversation; className?: string }) {
@@ -56,31 +59,47 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
         <nav aria-label="Conversations" className={cn('flex-col gap-1', ouverte ? 'hidden md:flex' : 'flex')}>
           {conversations.map((c) => (
             <a key={c.id} href={`/messages/${c.id}`} aria-current={conv.id === c.id ? 'true' : undefined}
-              className="flex items-center gap-3 rounded-xl border border-transparent p-3 transition-colors hover:bg-accent aria-[current=true]:border-border aria-[current=true]:bg-card">
+              className="flex items-center gap-3 rounded-xl border border-transparent p-3 transition-colors hover:bg-accent md:aria-[current=true]:border-border md:aria-[current=true]:bg-card">
               <Vignette c={c} />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex items-center gap-2 font-bold">{c.avec}{c.non_lu && <Badge className="bg-destructive">Non lu</Badge>}</span>
-                <span className="truncate text-sm text-muted-foreground">{c.titre ?? 'Annonce supprimée'}</span>
+                <span className="flex items-baseline gap-2">
+                  <span className="truncate font-bold">{c.avec}</span>
+                  {c.non_lu && <Badge className="bg-destructive">Non lu</Badge>}
+                  <span className="ml-auto shrink-0 text-xs text-muted-foreground">{quand(c.maj_le)}</span>
+                </span>
+                <span className="truncate text-sm text-muted-foreground">
+                  {c.titre ?? 'Annonce supprimée'}{STATUT(c) && <span className="font-bold text-foreground">{` · ${STATUT(c)}`}</span>}
+                </span>
+                {c.dernier && (
+                  <span className={cn('truncate text-sm', c.non_lu ? 'font-bold text-foreground' : 'text-muted-foreground')}>
+                    {`${c.dernier_de_moi ? 'Vous : ' : ''}${c.dernier}`}
+                  </span>
+                )}
               </span>
             </a>
           ))}
         </nav>
 
         <section aria-label="Conversation" {...(ouverte && { 'data-conversation': '' })}
-          className={cn('min-w-0 flex-col rounded-2xl border bg-card md:overflow-hidden', ouverte ? 'flex max-md:-mx-4 max-md:-mt-6 max-md:rounded-none max-md:border-0' : 'hidden md:flex')}>
+          className={cn('min-w-0 flex-col rounded-2xl border bg-card md:overflow-hidden', ouverte ? 'flex max-md:-mx-4 max-md:-mt-6 max-md:min-h-[calc(100dvh-3.5rem)] max-md:rounded-none max-md:border-0' : 'hidden md:flex')}>
           {/* sans JavaScript, le menu déplié dépasse l'écran : l'en-tête défile alors avec la page, pour atteindre le bas du menu */}
-          <header className="flex flex-wrap items-center gap-2 border-b bg-card p-2 sm:gap-3 sm:p-4 max-md:sticky max-md:top-16 max-md:z-20 max-md:has-[details[open]]:static">
+          <header className="flex flex-wrap items-center gap-2 border-b bg-card p-2 sm:gap-3 sm:p-4 max-md:sticky max-md:top-14 max-md:z-20 max-md:has-[details[open]]:static">
             <a href="/messages" aria-label="Toutes les conversations" className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-accent md:hidden">
               <ArrowLeft className="size-5" aria-hidden="true" />
             </a>
-            <Vignette c={conv} className="hidden sm:grid" />
+            <Vignette c={conv} className="max-sm:size-10 max-sm:text-base" />
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-lg font-bold">{conv.avec}</h2>
               {conv.annonce_id != null
                 ? <a href={`/annonces/${conv.annonce_id}`} className="block truncate text-bleu underline-offset-4 hover:underline">{conv.titre}</a>
                 : <p className="truncate text-sm text-muted-foreground">{conv.titre ? `${conv.titre} (annonce retirée)` : 'Annonce supprimée'}</p>}
             </div>
-            {conv.annonce_id != null && <Prix mode={conv.mode} prix={conv.prix} className="shrink-0 max-sm:hidden" />}
+            {conv.annonce_id != null && (
+              <span className="flex shrink-0 flex-col items-end">
+                <Prix mode={conv.mode} prix={conv.prix} className="max-sm:text-base" />
+                {STATUT(conv) && <span className="text-xs font-bold text-muted-foreground">{STATUT(conv)}</span>}
+              </span>
+            )}
             {(peutNoter || !conv.avec_supprime) && (
               <Repli variante="ghost" className="w-11 shrink-0 px-0 has-[>svg]:px-0 open:basis-full" titre={`Conversation avec ${conv.avec}`}
                 declencheur={<><Ellipsis className="size-5" aria-hidden="true" /><span className="sr-only">{`Signaler, bloquer${peutNoter ? ', laisser un avis' : ''}`}</span></>}>
@@ -123,6 +142,18 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
             )}
           </header>
 
+          {conv.je_vends && conv.annonce_id != null && conv.statut !== 'terminee' && !conv.fermee && !conv.je_bloque && (
+            // le vendeur décide dans l'échange : réserver pour cette personne, puis clore l'annonce
+            <form method="post" action={`/annonces/${conv.annonce_id}/statut`} className="flex flex-wrap gap-2 border-b bg-muted/40 px-3 py-2 sm:px-5">
+              <input type="hidden" name="retour" value={`/messages/${conv.id}`} />
+              {conv.statut === 'active' ? (
+                <Button type="submit" name="statut" value="reservee" variant="outline" size="sm"><BookmarkCheck aria-hidden="true" />{`Réserver pour ${conv.avec}`}</Button>
+              ) : (
+                <Button type="submit" name="statut" value="active" variant="ghost" size="sm">Annuler la réservation</Button>
+              )}
+              <Button type="submit" name="statut" value="terminee" variant="outline" size="sm"><CircleCheck aria-hidden="true" />{conv.mode === 'don' ? 'Marquer comme donné' : 'Marquer comme vendu'}</Button>
+            </form>
+          )}
           <div className="flex flex-1 flex-col gap-4 p-3 sm:p-5">
             <details className="group rounded-xl bg-primary/5 text-sm text-primary">
               <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 font-bold [&::-webkit-details-marker]:hidden">

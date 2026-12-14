@@ -257,6 +257,14 @@ if (!url) {
       etat: 'Neuf', description: 'Dix cahiers.', ville: 'Nantes', remise: 'École' }));
     assert.match((await noe('/alertes')).page, /1 nouvelle annonce/);
 
+    // la liste des messages montre le dernier message ; la vendeuse réserve depuis la conversation et y reste
+    assert.match((await noe('/messages')).page, /Vous : Je passe jeudi|Oui, jeudi à 16 h \?/);
+    r = await ines(`/annonces/${calc}/statut`, form({ statut: 'reservee', retour: `/messages/${conv}` }));
+    assert.equal(r.lieu, `/messages/${conv}`);
+    r = await ines(`/annonces/${calc}/statut`, form({ statut: 'reservee', retour: 'https://ailleurs.fr/messages/1' }));
+    assert.equal(r.lieu, '/donner/mes');
+    assert.match((await noe(`/messages/${conv}`)).page, /Réservé/);
+
     // vendu : sort de la recherche
     await ines(`/annonces/${calc}/statut`, form({ statut: 'terminee' }));
     assert.doesNotMatch((await anonyme('/annonces')).page, /Calculatrice collège/);
