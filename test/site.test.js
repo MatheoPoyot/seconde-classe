@@ -105,7 +105,13 @@ if (!url) {
     let r = await anonyme('/');
     assert.equal(r.statut, 200);
     assert.match(r.page, /Une seconde rentrée/);
-    assert.match(r.page, /0 annonce</);
+    assert.match(r.page, /Ni livraison ni paiement en ligne/);
+    assert.match((await anonyme('/annonces')).page, /0 annonce</);
+    // la recherche a quitté la racine : les anciens liens y mènent encore
+    r = await anonyme('/?q=calculatrice&cat=calculatrices');
+    assert.equal(r.statut, 301);
+    assert.equal(r.lieu, '/annonces?q=calculatrice&cat=calculatrices');
+    assert.equal((await anonyme('/?info=compte-supprime')).statut, 200);
     assert.match((await anonyme('/sante')).page, /^ok$/);
 
     // comptes : adultes seulement
@@ -167,15 +173,15 @@ if (!url) {
       for (const t of oui) assert.match(p, new RegExp(t), `${chemin} devrait montrer ${t}`);
       for (const t of non) assert.doesNotMatch(p, new RegExp(t), `${chemin} ne devrait pas montrer ${t}`);
     };
-    await trouve('/?q=CALCULATRICE', ['Calculatrice collège', '12\\s€'], ['Manuel de maths']);
-    await trouve('/?q=college+couvercle', ['Calculatrice collège'], ['Manuel de maths']);
-    await trouve('/?type=don', ['Manuel de maths', 'À donner'], ['Calculatrice collège']);
-    await trouve('/?niveau=Coll%C3%A8ge', ['Manuel de maths', 'Calculatrice collège'], []);
-    await trouve('/?prix_max=5', ['Manuel de maths'], ['Calculatrice collège']);
-    await trouve('/?cat=livres', ['Manuel de maths'], ['Calculatrice collège']);
+    await trouve('/annonces?q=CALCULATRICE', ['Calculatrice collège', '12\\s€'], ['Manuel de maths']);
+    await trouve('/annonces?q=college+couvercle', ['Calculatrice collège'], ['Manuel de maths']);
+    await trouve('/annonces?type=don', ['Manuel de maths', 'À donner'], ['Calculatrice collège']);
+    await trouve('/annonces?niveau=Coll%C3%A8ge', ['Manuel de maths', 'Calculatrice collège'], []);
+    await trouve('/annonces?prix_max=5', ['Manuel de maths'], ['Calculatrice collège']);
+    await trouve('/annonces?cat=livres', ['Manuel de maths'], ['Calculatrice collège']);
     // une annonce dont la ville n'a pas pu être localisée n'a pas de distance
     await db.query('UPDATE annonces SET lat = NULL, lon = NULL WHERE id = $1', [manuel]);
-    assert.doesNotMatch((await ines('/?cat=livres')).page, /moins d’1 km/);
+    assert.doesNotMatch((await ines('/annonces?cat=livres')).page, /moins d’1 km/);
     r = await anonyme(`/annonces/${calc}`);
     assert.match(r.page, /Avec &lt;b&gt;couvercle&lt;\/b&gt;\./);
     assert.match(r.page, /Pas encore d’avis/);
@@ -184,19 +190,19 @@ if (!url) {
     assert.match(r.page, /pour voir le lieu de remise/);
     assert.match((await noe(`/annonces/${calc}`)).page, /Sortie du collège/);
     // les données envoyées au navigateur ne contiennent ni identifiant de membre ni coordonnées
-    for (const chemin of ['/', `/annonces/${calc}`]) assert.doesNotMatch((await noe(chemin)).page, /vendeur_id|auteur_id|"lat"|"lon"|email/, chemin);
+    for (const chemin of ['/', '/annonces', `/annonces/${calc}`]) assert.doesNotMatch((await noe(chemin)).page, /vendeur_id|auteur_id|"lat"|"lon"|email/, chemin);
 
     // favoris
-    r = await noe(`/annonces/${calc}/favori`, form({ retour: '/?q=calc' }));
-    assert.equal(r.lieu, `/?q=calc#a-${calc}`);
+    r = await noe(`/annonces/${calc}/favori`, form({ retour: '/annonces?q=calc' }));
+    assert.equal(r.lieu, `/annonces?q=calc#a-${calc}`);
     await ines(`/annonces/${calc}/favori`, form({ retour: '/' }));
     assert.equal(await compter('favoris'), 1, 'on ne met pas sa propre annonce en favori');
-    r = await noe('/?favoris=1');
+    r = await noe('/annonces?favoris=1');
     assert.match(r.page, /Mes favoris \(1\)/);
     assert.match(r.page, /Calculatrice collège/);
     assert.doesNotMatch(r.page, /Manuel de maths/);
     assert.equal(r.statut, 200);
-    r = await anonyme('/?favoris=1');
+    r = await anonyme('/annonces?favoris=1');
     assert.match(r.lieu, /^\/compte\?suite=/);
     r = await noe(`/annonces/${calc}/favori`, form({ retour: '//ailleurs.fr' }));
     assert.equal(r.lieu, `/#a-${calc}`, 'pas de redirection vers un autre site');
@@ -205,9 +211,9 @@ if (!url) {
     r = await noe(`/annonces/${manuel}/favori`, form({}), json);
     assert.deepEqual(JSON.parse(r.page), { favori: true, nb_favoris: 1 });
     assert.deepEqual(JSON.parse((await noe(`/annonces/${manuel}/favori`, form({}), json)).page), { favori: false, nb_favoris: 0 });
-    r = await anonyme(`/annonces/${manuel}/favori`, form({ retour: '/?q=manuel' }), json);
+    r = await anonyme(`/annonces/${manuel}/favori`, form({ retour: '/annonces?q=manuel' }), json);
     assert.equal(r.statut, 401);
-    assert.deepEqual(JSON.parse(r.page), { connexion: '/compte?suite=%2F%3Fq%3Dmanuel' });
+    assert.deepEqual(JSON.parse(r.page), { connexion: '/compte?suite=%2Fannonces%3Fq%3Dmanuel' });
 
     // messages
     r = await noe(`/annonces/${calc}/contacter`, form({ texte: 'Bonjour, toujours disponible ?' }));
@@ -245,15 +251,15 @@ if (!url) {
     r = await noe(`/annonces/${calc}/signaler`, form({ motif: 'arnaque' }));
     assert.equal(r.lieu, `/annonces/${calc}?info=signalement`);
     assert.equal(await compter('signalements'), 1);
-    r = await noe('/alertes', form({ recherche: 'q=cahier', retour: '/?q=cahier' }));
-    assert.equal(r.lieu, '/?q=cahier&info=alerte');
+    r = await noe('/alertes', form({ recherche: 'q=cahier', retour: '/annonces?q=cahier' }));
+    assert.equal(r.lieu, '/annonces?q=cahier&info=alerte');
     await ines('/donner', form({ mode: 'don', titre: 'Lot de cahiers neufs', categorie: 'cahiers', niveau: 'Primaire',
       etat: 'Neuf', description: 'Dix cahiers.', ville: 'Nantes', remise: 'École' }));
     assert.match((await noe('/alertes')).page, /1 nouvelle annonce/);
 
     // vendu : sort de la recherche
     await ines(`/annonces/${calc}/statut`, form({ statut: 'terminee' }));
-    assert.doesNotMatch((await anonyme('/')).page, /Calculatrice collège/);
+    assert.doesNotMatch((await anonyme('/annonces')).page, /Calculatrice collège/);
 
     // envois venus d'un autre site, envois trop lourds
     r = await ines(`/annonces/${manuel}/supprimer`, form({}), { 'sec-fetch-site': 'cross-site' });
@@ -352,12 +358,12 @@ if (!url) {
     assert.equal((await db.query('SELECT uai FROM annonces WHERE id = $1', [annonce])).rows[0].uai, '0440022K');
 
     // filtre « Mes établissements », réservé aux membres connectés
-    r = await ali('/?etab=mes');
+    r = await ali('/annonces?etab=mes');
     assert.match(r.page, /Mes établissements : 1 annonce</);
     assert.match(r.page, /Calculatrice graphique/);
     assert.doesNotMatch(r.page, /Règle de 30 cm/);
-    assert.match((await ali('/?etab=0440022K')).page, /Lycée Jules Verne : 1 annonce</);
-    assert.match((await anonyme('/?etab=mes')).lieu, /^\/compte\?suite=/);
+    assert.match((await ali('/annonces?etab=0440022K')).page, /Lycée Jules Verne : 1 annonce</);
+    assert.match((await anonyme('/annonces?etab=mes')).lieu, /^\/compte\?suite=/);
     assert.match((await ali(`/annonces/${annonce}`)).page, /Pour les familles du <a[^>]*>Lycée Jules Verne/);
     // ni dans la page ni dans ses données d'hydratation : l'école d'une annonce reste entre membres
     r = await anonyme(`/annonces/${annonce}`);
@@ -386,7 +392,7 @@ if (!url) {
     // quitter un établissement : ses annonces ne s'adressent plus à lui
     await zoe('/etablissements/0440022K/quitter', form({}));
     assert.equal((await db.query('SELECT uai FROM annonces WHERE id = $1', [annonce])).rows[0].uai, null);
-    assert.match((await ali('/?etab=mes')).page, /Mes établissements : 0 annonce</);
+    assert.match((await ali('/annonces?etab=mes')).page, /Mes établissements : 0 annonce</);
   });
 
   test('messagerie sûre et modération', async () => {
@@ -456,7 +462,7 @@ if (!url) {
     r = await mod('/moderation/decisions', form({ cle: `annonce:${flute}`, action: 'masquer', motif: 'arnaque', explication: 'Demander un paiement à l’avance est interdit (article 4 des conditions).' }));
     assert.equal(r.lieu, '/moderation?info=decision');
     assert.equal((await anonyme(`/annonces/${flute}`)).statut, 404);
-    assert.doesNotMatch((await anonyme('/?q=flute')).page, /Flûte à bec/);
+    assert.doesNotMatch((await anonyme('/annonces?q=flute')).page, /Flûte à bec/);
     r = await eva('/donner/mes');
     assert.match(r.page, /Retirée par la modération/);
     assert.match(r.page, /Demander un paiement à l’avance est interdit/);
@@ -725,7 +731,7 @@ if (!url) {
     r = await creer('cat=livres');
     assert.equal(r.statut, 409);
     assert.match(JSON.parse(r.page).erreur, /déjà 20 alertes/);
-    assert.equal((await pia('/alertes', form({ recherche: 'cat=livres', retour: '/?cat=livres' }))).lieu, '/?cat=livres&info=alertes-max');
+    assert.equal((await pia('/alertes', form({ recherche: 'cat=livres', retour: '/annonces?cat=livres' }))).lieu, '/annonces?cat=livres&info=alertes-max');
     await db.query(`DELETE FROM alertes WHERE utilisateur_id = $1 AND recherche LIKE 'q=essai%'`, [idPia]);
 
     // une annonce publiée par un autre membre, et qui correspond, arrive dans l'alerte ; pas les autres
@@ -742,13 +748,13 @@ if (!url) {
     r = await pia('/alertes');
     assert.match(r.page, /Calculatrices, Lycée/);
     assert.match(r.page, /Calculatrice graphique Numworks/);
-    r = await pia(`/?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`);
+    r = await pia(`/annonces?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`);
     assert.match(r.page, />Nouveau</);
     assert.match(r.page, /1 nouvelle annonce depuis votre dernière visite/);
     assert.doesNotMatch(r.page, /aria-label="Alertes, 1 nouvelle annonce"/, 'la cloche se vide une fois l’alerte ouverte');
-    assert.doesNotMatch((await pia(`/?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`)).page, />Nouveau</);
-    assert.equal((await leo(`/?alerte=${alerte.id}`)).statut, 200, 'l’alerte d’une autre ne s’ouvre pas');
-    assert.doesNotMatch((await leo(`/?alerte=${alerte.id}`)).page, /Alerte ouverte/);
+    assert.doesNotMatch((await pia(`/annonces?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`)).page, />Nouveau</);
+    assert.equal((await leo(`/annonces?alerte=${alerte.id}`)).statut, 200, 'l’alerte d’une autre ne s’ouvre pas');
+    assert.doesNotMatch((await leo(`/annonces?alerte=${alerte.id}`)).page, /Alerte ouverte/);
 
     // en pause : plus rien n'arrive ; reprendre, renommer, changer les critères, supprimer
     assert.equal((await pia(`/alertes/${alerte.id}/pause`, form({}))).lieu, `/alertes?info=alerte-modifiee#alerte-${alerte.id}`);
@@ -760,7 +766,7 @@ if (!url) {
     await pia(`/alertes/${alerte.id}/criteres`, form({ recherche: 'cat=calculatrices' }));
     assert.deepEqual((await db.query('SELECT texte, recherche, active FROM alertes WHERE id = $1', [alerte.id])).rows[0],
       { texte: 'Calculatrices du lycée', recherche: 'cat=calculatrices', active: true });
-    assert.match((await pia(`/?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`)).page, /Enregistrer ces critères/);
+    assert.match((await pia(`/annonces?cat=calculatrices&niveau=Lyc%C3%A9e&alerte=${alerte.id}`)).page, /Enregistrer ces critères/);
 
     // depuis une annonce : « Me prévenir des annonces semblables » ; depuis un établissement suivi : ses annonces
     const dico = (await db.query(`SELECT id FROM annonces WHERE titre = 'Dictionnaire de latin'`)).rows[0].id;
@@ -899,7 +905,7 @@ if (!url) {
     const json = (r) => (assert.match(r.type, /json/), JSON.parse(r.page));
     // une page : ses données seules, les mêmes que pour l'hydratation
     let d = json(await anonyme('/', undefined, nav));
-    assert.equal(d.vue, 'chercher');
+    assert.equal(d.vue, 'accueil');
     assert.ok(!d.moi, 'visiteur');
     assert.match(d.version, /^\/assets\/entree-client-[\w-]+\.js$/);
     assert.equal(d.nonce, undefined);

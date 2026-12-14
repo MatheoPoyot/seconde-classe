@@ -541,9 +541,22 @@ function connecte(req, res, next) {
   res.redirect(303, connexion);
 }
 
-// ——— Chercher ———
+// ——— Accueil ———
 
 app.get('/', async (req, res) => {
+  // la recherche vivait à la racine : les anciens liens (e-mails, favoris du navigateur) y mènent encore
+  const qs = new URLSearchParams(req.query);
+  qs.delete('info');
+  if (qs.size) return res.redirect(301, `/annonces?${new URLSearchParams(req.query)}`);
+  const r = requete();
+  const annonces = await q(`SELECT a.* FROM (${annoncesSql(r, req.moi)}) a
+    WHERE ${filtres(r, lireRecherche({}), req.moi).join(' AND ')} ORDER BY ${TRIS.recent} LIMIT 6`, r.args);
+  rendre(req, res, { courant: 'accueil', vue: 'accueil', props: { annonces: annonces.map((a) => pourCarte(a, req.moi)), info: info(req) } });
+});
+
+// ——— Chercher ———
+
+app.get('/annonces', async (req, res) => {
   const p = lireRecherche(req.query);
   // les favoris et les annonces d'une école ne se voient qu'une fois connecté
   if ((p.favoris || p.etab) && !req.moi) return connecte(req, res);
@@ -769,7 +782,7 @@ const avecInfo = (adresse, code) => {
 app.post('/alertes', connecte, async (req, res) => {
   const p = lireRecherche(parse(String(req.form.get('recherche') ?? '')));
   const recherche = rechercheAlerte(p);
-  const retour = sur(req.form.get('retour')) ?? `/?${recherche}`;
+  const retour = sur(req.form.get('retour')) ?? `/annonces?${recherche}`;
   const existante = await un('SELECT id, texte FROM alertes WHERE utilisateur_id = $1 AND recherche = $2', [req.moi.id, recherche]);
   let alerte = existante;
   if (!alerte) {
@@ -811,7 +824,7 @@ app.get('/alertes', connecte, async (req, res) => {
         const siennes = nouvelles.filter((a) => a.alerte_id === al.id);
         return {
           id: al.id, texte: al.texte, active: al.active, criteres: criteres(al.p, noms.get(al.p.etab)),
-          lien: `/?${al.recherche ? `${al.recherche}&` : ''}alerte=${al.id}`, nb: siennes[0]?.nb ?? 0, annonces: siennes.map((a) => pourCarte(a, moi)),
+          lien: `/annonces?${al.recherche ? `${al.recherche}&` : ''}alerte=${al.id}`, nb: siennes[0]?.nb ?? 0, annonces: siennes.map((a) => pourCarte(a, moi)),
         };
       }),
     },
@@ -822,7 +835,7 @@ app.get('/alertes', connecte, async (req, res) => {
 app.get('/alertes/:id', connecte, async (req, res) => {
   const alerte = await un('SELECT id, recherche FROM alertes WHERE id = $1 AND utilisateur_id = $2', [req.params.id, req.moi.id]);
   if (!alerte) return pasTrouve(req, res);
-  res.redirect(303, `/?${alerte.recherche ? `${alerte.recherche}&` : ''}alerte=${alerte.id}`);
+  res.redirect(303, `/annonces?${alerte.recherche ? `${alerte.recherche}&` : ''}alerte=${alerte.id}`);
 });
 
 app.post('/alertes/vues', connecte, async (req, res) => {

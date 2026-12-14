@@ -75,7 +75,7 @@ export function Alertes({ alertes, max, suggestions, info }: { alertes: Alerte[]
               <BoutonAlerte key={s.recherche} proposition={s} connecte retour="/alertes" taille="default"
                 libelle={`Être prévenu des annonces ${article(s.nom)}${s.nom}`} className="h-auto min-h-11 max-w-full text-left whitespace-normal" />
             ))}
-            <a href="/" className={buttonVariants({ variant: suggestions.length ? 'ghost' : 'default' })}><Search aria-hidden="true" />Faire une recherche</a>
+            <a href="/annonces" className={buttonVariants({ variant: suggestions.length ? 'ghost' : 'default' })}><Search aria-hidden="true" />Faire une recherche</a>
           </EmptyContent>
         </Empty>
       ) : (
@@ -87,7 +87,7 @@ export function Alertes({ alertes, max, suggestions, info }: { alertes: Alerte[]
                 <Button type="submit" variant="outline" size="sm"><CheckCheck aria-hidden="true" />Tout marquer comme vu</Button>
               </form>
             )}
-            <a href="/" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}><Search aria-hidden="true" />Nouvelle recherche</a>
+            <a href="/annonces" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}><Search aria-hidden="true" />Nouvelle recherche</a>
           </div>
           <div className="flex flex-col gap-5">{alertes.map((al) => <CarteAlerte key={al.id} al={al} />)}</div>
           {suggestions.length > 0 && (
