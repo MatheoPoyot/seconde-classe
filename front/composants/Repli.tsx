@@ -30,7 +30,13 @@ export function Repli({ declencheur, titre, description, ouvert = false, variant
       <DialogTrigger asChild>
         <Button variant={variante} size={taille} className={cn('w-full', className)}>{declencheur}</Button>
       </DialogTrigger>
-      <DialogContent>
+      {/* au doigt, le focus va sur le panneau et non sur le premier champ : le clavier ne s'ouvre pas tout seul
+          et ne cache pas le bouton d'envoi (au clavier et sur ordinateur, le premier champ reste prêt à taper) */}
+      <DialogContent onOpenAutoFocus={(e) => {
+        if (!matchMedia('(pointer: coarse)').matches) return;
+        e.preventDefault();
+        (e.currentTarget as HTMLElement).focus();
+      }}>
         <DialogHeader>
           <DialogTitle className="text-xl">{titre}</DialogTitle>
           {description ? <DialogDescription className="text-base">{description}</DialogDescription> : <DialogDescription className="sr-only">{titre}</DialogDescription>}

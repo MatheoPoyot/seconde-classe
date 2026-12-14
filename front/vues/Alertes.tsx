@@ -1,4 +1,4 @@
-import { Bell, BellOff, CheckCheck, Pause, Pencil, Play, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Bell, BellOff, CheckCheck, Ellipsis, Pause, Pencil, Play, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { article } from '../../commun.js';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -32,23 +32,25 @@ function CarteAlerte({ al }: { al: Alerte }) {
         <a href={al.lien} className={buttonVariants({ size: 'sm' })}>
           <Search aria-hidden="true" />{al.nb === 1 ? 'Voir la nouvelle annonce' : al.nb > 1 ? `Voir les ${nouvelles(al.nb)}` : 'Voir les annonces'}
         </a>
-        <Repli variante="ghost" taille="sm" className="w-auto" titre="Renommer l’alerte" declencheur={<><Pencil aria-hidden="true" />Renommer</>}>
-          <form method="post" action={`/alertes/${al.id}/renommer`} className="flex flex-col gap-4">
-            <Champ label="Nom de l’alerte" name="nom" id={`c-nom-${al.id}`} maxLength={80} defaultValue={al.texte} required />
-            <Button type="submit">Enregistrer</Button>
-          </form>
-        </Repli>
         <form method="post" action={`/alertes/${al.id}/pause`}>
-          <Button type="submit" variant="ghost" size="sm">{al.active ? <><Pause aria-hidden="true" />Mettre en pause</> : <><Play aria-hidden="true" />Reprendre</>}</Button>
+          <Button type="submit" variant="ghost" size="sm">{al.active ? <><Pause aria-hidden="true" /><span className="max-sm:hidden">Mettre en pause</span><span className="sm:hidden">Pause</span></> : <><Play aria-hidden="true" />Reprendre</>}</Button>
         </form>
-        <a href={al.lien} className={buttonVariants({ variant: 'ghost', size: 'sm' })} aria-label={`Modifier les critères de l’alerte ${al.texte}`}>
-          <SlidersHorizontal aria-hidden="true" />Modifier les critères
-        </a>
-        <Repli variante="ghost" taille="sm" className="w-auto" titre="Supprimer cette alerte ?" description={`« ${al.texte} » ne vous préviendra plus des nouvelles annonces.`}
-          declencheur={<><Trash2 aria-hidden="true" />Supprimer</>}>
-          <form method="post" action={`/alertes/${al.id}/supprimer`}>
-            <Button type="submit" variant="destructive" className="w-full">Supprimer l’alerte</Button>
-          </form>
+        {/* les gestes rares dans « … » : une carte, deux actions visibles */}
+        <Repli variante="ghost" taille="sm" className="ml-auto w-11 shrink-0 has-[>svg]:px-0 open:ml-0 open:basis-full" titre={al.texte}
+          declencheur={<><Ellipsis className="size-5" aria-hidden="true" /><span className="sr-only">{`Autres actions pour l’alerte ${al.texte}`}</span></>}>
+          <div className="flex flex-col gap-5">
+            <form method="post" action={`/alertes/${al.id}/renommer`} className="flex flex-col gap-3">
+              <Champ label="Nom de l’alerte" name="nom" id={`c-nom-${al.id}`} maxLength={80} defaultValue={al.texte} required />
+              <Button type="submit" variant="outline"><Pencil aria-hidden="true" />Renommer</Button>
+            </form>
+            <a href={al.lien} className={buttonVariants({ variant: 'outline' })} aria-label={`Modifier les critères de l’alerte ${al.texte}`}>
+              <SlidersHorizontal aria-hidden="true" />Modifier les critères
+            </a>
+            <form method="post" action={`/alertes/${al.id}/supprimer`} className="flex flex-col gap-2 border-t pt-4">
+              <p className="text-sm text-muted-foreground">{`« ${al.texte} » ne vous préviendra plus des nouvelles annonces.`}</p>
+              <Button type="submit" variant="destructive"><Trash2 aria-hidden="true" />Supprimer l’alerte</Button>
+            </form>
+          </div>
         </Repli>
       </div>
     </article>
@@ -81,7 +83,8 @@ export function Alertes({ alertes, max, suggestions, info }: { alertes: Alerte[]
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-3">
-            <p className="mr-auto text-muted-foreground">{`${alertes.length} alerte${alertes.length > 1 ? 's' : ''} sur ${max}`}</p>
+            {/* la limite ne se montre qu'en s'en approchant */}
+            <p className="mr-auto text-muted-foreground">{alertes.length >= max - 3 ? `${alertes.length} alertes sur ${max} possibles` : ''}</p>
             {total > 0 && (
               <form method="post" action="/alertes/vues">
                 <Button type="submit" variant="outline" size="sm"><CheckCheck aria-hidden="true" />Tout marquer comme vu</Button>

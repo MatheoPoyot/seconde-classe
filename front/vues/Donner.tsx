@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Camera, CircleAlert, Gift, ImagePlus, Pencil, Plus, School, Tag, Trash2 } from 'lucide-react';
+import { Camera, CircleAlert, Ellipsis, Gift, ImagePlus, Pencil, Plus, School, Tag, Trash2 } from 'lucide-react';
 import { CATEGORIES, ETATS, NIVEAUX, urlPhoto } from '../../commun.js';
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -17,6 +17,7 @@ import { Champ, Selecteur } from '../composants/Champ';
 import { IconeCategorie } from '../composants/IconeCategorie';
 import { Info } from '../composants/Info';
 import { Prix } from '../composants/Prix';
+import { Repli } from '../composants/Repli';
 import { Horloge, useQuand } from '../horloge';
 import type { Carte, EtablissementCourt, Erreurs, Info as InfoT } from '../types';
 
@@ -300,10 +301,10 @@ function Supprimer({ id, titre }: { id: number; titre: string }) {
 
 export function MesAnnonces({ annonces, supprimer, info, contact }: { annonces: MonAnnonce[]; supprimer: number; info?: InfoT; contact: string | null }) {
   const quand = useQuand();
-  const statut = (id: number, valeur: string, texte: string) => (
-    <form method="post" action={`/annonces/${id}/statut`}>
+  const statut = (id: number, valeur: string, texte: string, taille: 'sm' | 'default' = 'sm') => (
+    <form method="post" action={`/annonces/${id}/statut`} className={taille === 'default' ? 'flex flex-col' : undefined}>
       <input type="hidden" name="statut" value={valeur} />
-      <Button type="submit" variant="outline" size="sm">{texte}</Button>
+      <Button type="submit" variant="outline" size={taille}>{texte}</Button>
     </form>
   );
   return (
@@ -327,7 +328,7 @@ export function MesAnnonces({ annonces, supprimer, info, contact }: { annonces: 
             const terminee = a.statut === 'terminee';
             const reservee = a.statut === 'reservee';
             return (
-              <li key={a.id} className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:flex-row sm:flex-wrap sm:items-center">
+              <li key={a.id} className="flex flex-col gap-2 rounded-2xl border bg-card p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4 sm:p-4">
                 <div className="flex min-w-0 flex-1 items-center gap-4">
                   <div className="size-16 shrink-0 overflow-hidden rounded-xl border bg-muted">
                     {a.photo_v ? <img src={urlPhoto(a, 'mini')} alt="" width={64} height={64} className="size-full object-cover" />
@@ -353,11 +354,19 @@ export function MesAnnonces({ annonces, supprimer, info, contact }: { annonces: 
                 ) : a.masquee_le ? (
                   <Supprimer id={a.id} titre={a.titre} />
                 ) : (
-                  <div className="flex flex-wrap gap-2">
-                    <a href={`/donner?modifier=${a.id}`} className={buttonVariants({ variant: 'outline', size: 'sm' })}><Pencil aria-hidden="true" />Modifier</a>
-                    {!terminee && statut(a.id, reservee ? 'active' : 'reservee', reservee ? 'Retirer la réservation' : 'Réserver')}
-                    {statut(a.id, terminee ? 'active' : 'terminee', terminee ? 'Remettre en ligne' : don ? 'Marquer comme donné' : 'Marquer comme vendu')}
-                    <Supprimer id={a.id} titre={a.titre} />
+                  // une seule action, celle qui fait avancer l'annonce ; le reste dans « … », Supprimer loin du pouce
+                  <div className="flex items-center gap-2 max-sm:pl-20">
+                    {statut(a.id, terminee ? 'active' : reservee ? 'terminee' : 'reservee',
+                      terminee ? 'Remettre en ligne' : reservee ? (don ? 'Marquer comme donné' : 'Marquer comme vendu') : 'Réserver')}
+                    <Repli variante="ghost" taille="sm" className="w-11 shrink-0 has-[>svg]:px-0 open:basis-full" titre={a.titre}
+                      declencheur={<><Ellipsis className="size-5" aria-hidden="true" /><span className="sr-only">{`Autres actions pour « ${a.titre} »`}</span></>}>
+                      <div className="flex flex-col gap-2">
+                        <a href={`/donner?modifier=${a.id}`} className={buttonVariants({ variant: 'outline' })}><Pencil aria-hidden="true" />Modifier l’annonce</a>
+                        {reservee && statut(a.id, 'active', 'Annuler la réservation', 'default')}
+                        {!terminee && !reservee && statut(a.id, 'terminee', don ? 'Marquer comme donné' : 'Marquer comme vendu', 'default')}
+                        <a href={`/donner/mes?supprimer=${a.id}`} className={cn(buttonVariants({ variant: 'ghost' }), 'text-destructive hover:text-destructive')}><Trash2 aria-hidden="true" />Supprimer l’annonce…</a>
+                      </div>
+                    </Repli>
                   </div>
                 )}
                 {a.masquee_le && (
