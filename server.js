@@ -752,7 +752,9 @@ app.post('/annonces/:id/signaler', async (req, res) => {
 app.post('/annonces/:id/statut', connecte, async (req, res) => {
   const statut = parmi(req.form.get('statut'), ['active', 'reservee', 'terminee']);
   if (statut) await db.query('UPDATE annonces SET statut = $1 WHERE id = $2 AND vendeur_id = $3', [statut, req.params.id, req.moi.id]);
-  res.redirect(303, '/donner/mes');
+  // depuis une conversation, le vendeur y reste (seule une adresse de conversation est acceptée)
+  const retour = req.form.get('retour');
+  res.redirect(303, /^\/messages\/\d+$/.test(retour ?? '') ? retour : '/donner/mes');
 });
 
 app.post('/annonces/:id/supprimer', connecte, async (req, res) => {
@@ -1026,6 +1028,7 @@ app.get('/donner/mes', connecte, async (req, res) => {
 app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
   const moi = req.moi.id;
   const conversations = await q(`SELECT c.id, a.id AS annonce_id, coalesce(a.titre, c.titre_annonce) AS titre, a.mode, a.prix,
+      a.statut, a.vendeur_id = $1 AS je_vends, c.maj_le, d.texte AS dernier, d.auteur_id = $1 AS dernier_de_moi,
       extract(epoch FROM a.photo_maj)::bigint AS photo_v, o.prenom AS avec, o.supprime_le IS NOT NULL AS avec_supprime,
       CASE WHEN c.acheteur_id = $1 THEN c.non_lu_acheteur ELSE c.non_lu_vendeur END AS non_lu,
       EXISTS (SELECT 1 FROM blocages b WHERE b.bloqueur_id = $1 AND b.bloque_id = o.id) AS je_bloque,
@@ -1035,12 +1038,15 @@ app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
       EXISTS (SELECT 1 FROM signalements s WHERE s.conversation_id = c.id AND s.auteur_id = $1 AND s.type = 'membre') AS signale
     FROM conversations c LEFT JOIN annonces a ON a.id = c.annonce_id
       JOIN utilisateurs o ON o.id = CASE WHEN c.acheteur_id = $1 THEN c.vendeur_id ELSE c.acheteur_id END
-    WHERE $1 IN (c.acheteur_id, c.vendeur_id) ORDER BY c.maj_le DESC`, [moi]);
+      -- le dernier message, pour l'aperçu dans la liste
+      LEFT JOIN LATERAL (SELECT m.texte, m.auteur_id FROM messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) d ON true
+    WHERE $1 IN (c.acheteur_id, c.vendeur_id) ORDER BY non_lu DESC, c.maj_le DESC`, [moi]);
   const conv = req.params.id ? conversations.find((c) => c.id === Number(req.params.id)) : conversations[0];
   if (req.params.id && !conv) return pasTrouve(req, res);
   let msgs = [], monAvis, peutNoter = false;
   if (conv) {
-    if (conv.non_lu) {
+    // seulement une conversation ouverte : sur téléphone, /messages n'affiche que la liste
+    if (conv.non_lu && req.params.id) {
       await db.query(`UPDATE conversations SET non_lu_acheteur = non_lu_acheteur AND acheteur_id <> $2,
         non_lu_vendeur = non_lu_vendeur AND vendeur_id <> $2 WHERE id = $1`, [conv.id, moi]);
       conv.non_lu = false;
