@@ -1,5 +1,5 @@
-import { useContext, useState, type ChangeEvent, type FormEvent } from 'react';
-import { CircleAlert, Gift, ImagePlus, Pencil, Plus, School, Tag, Trash2 } from 'lucide-react';
+import { useContext, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Camera, CircleAlert, Gift, ImagePlus, Pencil, Plus, School, Tag, Trash2 } from 'lucide-react';
 import { CATEGORIES, ETATS, NIVEAUX, urlPhoto } from '../../commun.js';
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -65,6 +65,19 @@ async function reduire(champ: HTMLInputElement, fichier: File) {
   }
 }
 
+const CLE_BROUILLON = 'seconde-classe:brouillon-donner';
+// sessionStorage : propre à l'onglet, effacé à sa fermeture (rien ne reste sur un téléphone prêté) ; indisponible = pas de brouillon
+function lireBrouillon(): Record<string, string> | null {
+  try { return JSON.parse(sessionStorage.getItem(CLE_BROUILLON) ?? 'null'); } catch { return null; }
+}
+function ecrireBrouillon(form: HTMLFormElement) {
+  const champs = [...new FormData(form)].filter((e): e is [string, string] => typeof e[1] === 'string' && e[0] !== 'id');
+  try { sessionStorage.setItem(CLE_BROUILLON, JSON.stringify(Object.fromEntries(champs))); } catch { /* stockage plein ou refusé */ }
+}
+function effacerBrouillon() {
+  try { sessionStorage.removeItem(CLE_BROUILLON); } catch { /* idem */ }
+}
+
 function Etape({ n, titre, children }: { n: number; titre: string; children: React.ReactNode }) {
   return (
     // sur téléphone, chaque étape prend toute la largeur : les champs gagnent la place des marges
@@ -85,10 +98,33 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
   const [apercu, setApercu] = useState(f);
   const [photo, setPhoto] = useState<{ url: string; nom: string } | null>(null);
   const champsEnErreur = Object.keys(erreurs).filter((k) => k !== 'general');
+  const formulaire = useRef<HTMLFormElement>(null);
+  const [repris, setRepris] = useState(false);
+
+  // Un dépôt commencé à la sortie de l'école survit à un appel, un changement d'appli ou un rechargement :
+  // les champs (sauf la photo) sont gardés dans l'onglet, puis repris sur un formulaire vide.
+  useEffect(() => {
+    if (f.id || f.titre || f.description) return;
+    const brouillon = lireBrouillon();
+    if (!brouillon) return;
+    for (const [nom, valeur] of Object.entries(brouillon)) {
+      const champ = formulaire.current?.elements.namedItem(nom);
+      if (champ && !(champ instanceof HTMLInputElement && champ.type === 'file') && 'value' in champ) champ.value = valeur;
+    }
+    setApercu((a) => ({ ...a, ...brouillon }));
+    setRepris(true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const changer = (e: FormEvent<HTMLFormElement>) => {
     const champ = e.target as HTMLInputElement;
     if (champ.name in apercu) setApercu((a) => ({ ...a, [champ.name]: champ.value }));
+    if (!f.id) ecrireBrouillon(e.currentTarget);
+  };
+  const repartir = () => {
+    formulaire.current?.reset();
+    effacerBrouillon();
+    setApercu(f);
+    setRepris(false);
   };
   const choisirPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
     const fichier = e.currentTarget.files?.[0];
@@ -103,12 +139,12 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
     statut: 'active', cree_le: new Date(maintenant).toISOString(), photo_v: null, km: null, favori: false, mien: true,
   };
   const choix = (mode: 'don' | 'vente', Icone: typeof Gift, titre: string, texte: string) => (
-    <label className="flex flex-1 cursor-pointer items-start gap-3 rounded-xl border-2 border-input bg-card p-4 transition-colors hover:bg-accent has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring">
-      <input type="radio" name="mode" value={mode} id={`c-mode-${mode}`} defaultChecked={f.mode === mode} className="mt-1 size-5 accent-primary"
+    <label className="flex flex-1 cursor-pointer items-center gap-3 rounded-xl border-2 border-input bg-card p-3 transition-colors sm:items-start sm:p-4 hover:bg-accent has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring">
+      <input type="radio" name="mode" value={mode} id={`c-mode-${mode}`} defaultChecked={f.mode === mode} className="size-5 shrink-0 accent-primary sm:mt-1"
         aria-describedby={erreurs.mode ? 'c-mode-erreur' : undefined} />
       <span className="flex flex-col">
         <span className="flex items-center gap-2 text-lg font-bold"><Icone className="size-5 text-primary" aria-hidden="true" />{titre}</span>
-        <span className="text-muted-foreground">{texte}</span>
+        <span className="text-muted-foreground max-sm:sr-only">{texte}</span>
       </span>
     </label>
   );
@@ -134,12 +170,42 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <form method="post" action="/donner" encType="multipart/form-data" onChange={changer} className="group/donner flex flex-col gap-5">
+        <form ref={formulaire} method="post" action="/donner" encType="multipart/form-data" onChange={changer} onSubmit={effacerBrouillon}
+          className="group/donner flex flex-col gap-5">
           {f.id && <input type="hidden" name="id" value={f.id} />}
-          <Etape n={1} titre="Que voulez-vous faire de cet objet ?">
+          {repris && (
+            <p role="status" className="flex flex-wrap items-center gap-x-3 rounded-xl bg-primary/5 px-4 py-2 text-primary">
+              <span className="font-bold">Votre brouillon a été repris.</span>
+              <button type="button" onClick={repartir} className="min-h-11 font-bold text-bleu underline underline-offset-4">Repartir de zéro</button>
+            </p>
+          )}
+          {/* la photo d'abord : c'est le geste naturel au téléphone, et elle aide à écrire le titre */}
+          <Etape n={1} titre="La photo">
+            <div className="flex flex-col gap-2">
+              <label htmlFor="c-photo" className={cn(
+                'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 p-6 text-center transition-colors hover:bg-muted focus-within:ring-[3px] focus-within:ring-ring',
+                erreurs.photo && 'border-destructive',
+              )}>
+                {photo ? <img src={photo.url} alt="" className="max-h-48 rounded-lg object-contain" />
+                  : f.photo_v ? <img src={urlPhoto({ id: f.id, photo_v: f.photo_v }, 'mini')} alt="" className="max-h-48 rounded-lg object-contain" />
+                  : <ImagePlus className="size-10 text-muted-foreground max-sm:hidden" aria-hidden="true" />}
+                <span className="flex items-center gap-2 font-bold">{!photo && !f.photo_v && <Camera className="size-5 sm:hidden" aria-hidden="true" />}{photo || f.photo_v ? 'Changer la photo' : 'Prendre ou choisir une photo'}</span>
+                <span className="text-sm text-muted-foreground">{photo ? photo.nom : 'Une photo en .jpg, .png ou .webp, 8 Mo au plus.'}</span>
+                <input id="c-photo" type="file" name="photo" accept="image/jpeg,image/png,image/webp" onChange={choisirPhoto} className="sr-only"
+                  aria-invalid={erreurs.photo ? true : undefined} aria-describedby={erreurs.photo ? 'c-photo-erreur' : 'c-photo-aide'} />
+              </label>
+              {erreurs.photo
+                ? <FieldError id="c-photo-erreur">{erreurs.photo}</FieldError>
+                : <p id="c-photo-aide" className="text-sm text-muted-foreground">
+                    {photoPerdue ? 'Choisissez à nouveau votre photo : elle n’a pas été gardée.' : 'Facultatif, mais une photo rassure. Sans photo, l’annonce affiche une page de cahier.'}
+                  </p>}
+            </div>
+          </Etape>
+
+          <Etape n={2} titre="Que voulez-vous faire de cet objet ?">
             <fieldset className="flex flex-col gap-3">
               <legend className="sr-only">Donner ou revendre</legend>
-              <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="flex gap-3">
                 {choix('don', Gift, 'Donner', 'Gratuit, pour rendre service à une famille.')}
                 {choix('vente', Tag, 'Revendre', 'À petit prix, remis en main propre.')}
               </div>
@@ -151,8 +217,8 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
             </div>
           </Etape>
 
-          <Etape n={2} titre="L’objet">
-            <Champ label="Titre" name="titre" maxLength={70} placeholder="Lot de 12 cahiers grands carreaux" defaultValue={f.titre} erreur={erreurs.titre} />
+          <Etape n={3} titre="L’objet">
+            <Champ label="Titre" name="titre" maxLength={70} placeholder="Ex. : lot de 12 cahiers grands carreaux" defaultValue={f.titre} erreur={erreurs.titre} />
             <div className="grid gap-5 sm:grid-cols-3">
               <Selecteur label="Catégorie" name="categorie" defaultValue={f.categorie} erreur={erreurs.categorie} options={[['', 'Choisir'], ...CATEGORIES.map((c) => [c.id, c.nom] as const)]} />
               <Selecteur label="Niveau" name="niveau" defaultValue={f.niveau} erreur={erreurs.niveau} options={[['', 'Choisir'], ...NIVEAUX.map((n) => [n, n] as const)]} />
@@ -160,28 +226,6 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
             </div>
             <Champ label="Description" name="description" multiligne rows={5} maxLength={2000} defaultValue={f.description} erreur={erreurs.description}
               aide={<>État, quantité, ce qui est inclus. Pas de coordonnées, et rien de ce que les <a href="/conditions#objets-interdits" className="font-bold text-bleu underline-offset-4 hover:underline">conditions d’utilisation</a> interdisent.</>} />
-          </Etape>
-
-          <Etape n={3} titre="La photo">
-            <div className="flex flex-col gap-2">
-              <label htmlFor="c-photo" className={cn(
-                'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 p-6 text-center transition-colors hover:bg-muted focus-within:ring-[3px] focus-within:ring-ring',
-                erreurs.photo && 'border-destructive',
-              )}>
-                {photo ? <img src={photo.url} alt="" className="max-h-48 rounded-lg object-contain" />
-                  : f.photo_v ? <img src={urlPhoto({ id: f.id, photo_v: f.photo_v }, 'mini')} alt="" className="max-h-48 rounded-lg object-contain" />
-                  : <ImagePlus className="size-10 text-muted-foreground" aria-hidden="true" />}
-                <span className="font-bold">{photo || f.photo_v ? 'Changer la photo' : 'Ajouter une photo'}</span>
-                <span className="text-sm text-muted-foreground">{photo ? photo.nom : 'Une photo en .jpg, .png ou .webp, 8 Mo au plus.'}</span>
-                <input id="c-photo" type="file" name="photo" accept="image/jpeg,image/png,image/webp" onChange={choisirPhoto} className="sr-only"
-                  aria-invalid={erreurs.photo ? true : undefined} aria-describedby={erreurs.photo ? 'c-photo-erreur' : 'c-photo-aide'} />
-              </label>
-              {erreurs.photo
-                ? <FieldError id="c-photo-erreur">{erreurs.photo}</FieldError>
-                : <p id="c-photo-aide" className="text-sm text-muted-foreground">
-                    {photoPerdue ? 'Choisissez à nouveau votre photo : elle n’a pas été gardée.' : 'Facultatif, mais une photo rassure. Sans photo, l’annonce affiche une page de cahier.'}
-                  </p>}
-            </div>
           </Etape>
 
           <Etape n={4} titre="La remise">
@@ -202,8 +246,9 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
             )}
           </Etape>
 
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <Button type="submit" size="lg">{f.id ? 'Enregistrer' : 'Publier l’annonce'}</Button>
+          {/* sur téléphone, le bouton reste visible au-dessus des onglets pendant qu'on remplit */}
+          <div className="flex flex-col gap-3 sm:flex-row max-md:sticky max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-20 max-md:-mx-4 max-md:flex-row max-md:border-t max-md:bg-background/95 max-md:px-4 max-md:py-2.5 max-md:backdrop-blur">
+            <Button type="submit" size="lg" className="max-md:flex-1">{f.id ? 'Enregistrer' : 'Publier l’annonce'}</Button>
             {f.id && <a href="/donner/mes" className={buttonVariants({ variant: 'outline', size: 'lg' })}>Annuler</a>}
           </div>
         </form>
