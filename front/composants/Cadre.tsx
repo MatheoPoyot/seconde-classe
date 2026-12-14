@@ -8,15 +8,16 @@ import type { Moi } from '../types';
 
 export type Courant = 'chercher' | 'donner' | 'messages' | 'compte' | 'alertes' | undefined;
 
-const libelleMessages = (n: number) => (n ? `Messages, ${n} non lu${n > 1 ? 's' : ''}` : 'Messages');
+const libelleMessages = (n: number) => (n ? `Messages ${n} non lu${n > 1 ? 's' : ''}` : 'Messages');
 const libelleAlertes = (n: number) => (n ? `Alertes, ${n} nouvelle${n > 1 ? 's' : ''} annonce${n > 1 ? 's' : ''}` : 'Mes alertes');
 
 function Pastille({ n, className }: { n: number; className?: string }) {
   if (!n) return null;
+  // l'espace, invisible dans un conteneur flex, sépare le libellé du nombre : « Messages 4 », pas « Messages4 » (WCAG 2.5.3)
   return (
-    <span aria-hidden="true" className={cn('grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-xs font-bold text-white', className)}>
+    <>{' '}<span aria-hidden="true" className={cn('grid h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-xs font-bold text-white', className)}>
       {n > 99 ? '99+' : n}
-    </span>
+    </span></>
   );
 }
 
@@ -34,12 +35,13 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
   ];
   return (
     <div className="flex min-h-dvh flex-col">
-      <a href="#contenu" className="sr-only z-50 rounded-lg bg-card px-4 py-3 font-bold focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-[3px] focus:ring-ring/50">
+      <a href="#contenu" className="sr-only z-50 rounded-lg bg-card px-4 py-3 font-bold focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-[3px] focus:ring-ring">
         Aller au contenu
       </a>
       <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 print:hidden">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-3 px-4 sm:px-6">
-          <a href="/" className="shrink-0 rounded-lg font-manuscrit text-xl text-primary sm:text-2xl">Seconde Classe</a>
+        {/* avec un très grand texte, sur téléphone, le nom passe sur deux lignes plutôt que de pousser la cloche hors de l'écran */}
+        <div className="mx-auto flex min-h-16 w-full max-w-6xl items-center gap-3 px-4 sm:px-6">
+          <a href="/" className="min-w-0 rounded-lg font-manuscrit text-xl leading-tight text-primary sm:text-2xl md:shrink-0">Seconde Classe</a>
           {moi && (
             <a href="/alertes" aria-current={actif('alertes')} aria-label={libelleAlertes(nouveautes)}
               className="relative ml-auto grid size-11 place-items-center rounded-lg text-foreground hover:bg-accent aria-[current=page]:text-primary md:hidden">
@@ -68,7 +70,7 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
               </a>
             )}
             {/* entre 768 et 1024 px, l'icône seule : le prénom ferait déborder l'en-tête */}
-            <a href="/compte" aria-current={actif('compte')} className={lienEntete} aria-label={moi ? `Mon compte (${moi.prenom})` : 'Se connecter'}>
+            <a href="/compte" aria-current={actif('compte')} className={lienEntete} aria-label={moi ? `${moi.prenom}, mon compte` : 'Se connecter'}>
               <CircleUser className="size-5" aria-hidden="true" /><span className="hidden lg:inline">{moi ? moi.prenom : 'Se connecter'}</span>
             </a>
             <Button asChild className="ml-2">

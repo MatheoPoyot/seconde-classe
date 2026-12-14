@@ -213,7 +213,7 @@ if (!url) {
     r = await noe(`/annonces/${calc}/contacter`, form({ texte: 'Bonjour, toujours disponible ?' }));
     assert.match(r.lieu, /^\/messages\/\d+#fin$/);
     const conv = r.lieu.match(/\d+/)[0];
-    assert.match((await ines('/')).page, /Messages, 1 non lu/);
+    assert.match((await ines('/')).page, /Messages 1 non lu/);
     r = await ines(`/messages/${conv}`);
     assert.match(r.page, /toujours disponible/);
     assert.doesNotMatch((await ines('/')).page, /non lu/);

@@ -103,7 +103,7 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
     statut: 'active', cree_le: new Date(maintenant).toISOString(), photo_v: null, km: null, favori: false, mien: true,
   };
   const choix = (mode: 'don' | 'vente', Icone: typeof Gift, titre: string, texte: string) => (
-    <label className="flex flex-1 cursor-pointer items-start gap-3 rounded-xl border-2 border-input bg-card p-4 transition-colors hover:bg-accent has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50">
+    <label className="flex flex-1 cursor-pointer items-start gap-3 rounded-xl border-2 border-input bg-card p-4 transition-colors hover:bg-accent has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring">
       <input type="radio" name="mode" value={mode} id={`c-mode-${mode}`} defaultChecked={f.mode === mode} className="mt-1 size-5 accent-primary"
         aria-describedby={erreurs.mode ? 'c-mode-erreur' : undefined} />
       <span className="flex flex-col">
@@ -165,7 +165,7 @@ export function Donner({ f, erreurs, nbMes, photoPerdue, etablissements = [] }: 
           <Etape n={3} titre="La photo">
             <div className="flex flex-col gap-2">
               <label htmlFor="c-photo" className={cn(
-                'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 p-6 text-center transition-colors hover:bg-muted focus-within:ring-[3px] focus-within:ring-ring/50',
+                'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 p-6 text-center transition-colors hover:bg-muted focus-within:ring-[3px] focus-within:ring-ring',
                 erreurs.photo && 'border-destructive',
               )}>
                 {photo ? <img src={photo.url} alt="" className="max-h-48 rounded-lg object-contain" />
