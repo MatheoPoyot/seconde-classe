@@ -91,7 +91,7 @@ if (!url) {
 
   test('migrations : rejouées sans effet', async () => {
     await migrer(db);
-    assert.equal(await compter('migrations.jouees'), 6);
+    assert.equal(await compter('migrations.jouees'), 7);
   });
 
   test('une adresse IPv6 compte pour tout son /64', () => {
@@ -175,6 +175,8 @@ if (!url) {
     };
     await trouve('/annonces?q=CALCULATRICE', ['Calculatrice collège', '12\\s€'], ['Manuel de maths']);
     await trouve('/annonces?q=college+couvercle', ['Calculatrice collège'], ['Manuel de maths']);
+    // le nom de la catégorie (« Manuels et livres ») n'est pas du texte de l'annonce
+    await trouve('/annonces?q=livres', [], ['Manuel de maths']);
     await trouve('/annonces?type=don', ['Manuel de maths', 'À donner'], ['Calculatrice collège']);
     await trouve('/annonces?niveau=Coll%C3%A8ge', ['Manuel de maths', 'Calculatrice collège'], []);
     await trouve('/annonces?prix_max=5', ['Manuel de maths'], ['Calculatrice collège']);
@@ -259,6 +261,13 @@ if (!url) {
 
     // la liste des messages montre le dernier message ; la vendeuse réserve depuis la conversation et y reste
     assert.match((await noe('/messages')).page, /Vous : Je passe jeudi|Oui, jeudi à 16 h \?/);
+    // /messages seul n'ouvre ni ne lit aucune conversation : seule l'ouverture la marque lue
+    await noe(`/messages/${conv}`, form({ texte: 'Encore une question.' }));
+    r = await ines('/messages');
+    assert.match(r.page, /Choisissez une conversation/);
+    assert.match(r.page, /Non lu/, 'toujours non lue : rien n’a été ouvert');
+    await ines(`/messages/${conv}`);
+    assert.doesNotMatch((await ines('/messages')).page, /Non lu/);
     r = await ines(`/annonces/${calc}/statut`, form({ statut: 'reservee', retour: `/messages/${conv}` }));
     assert.equal(r.lieu, `/messages/${conv}`);
     r = await ines(`/annonces/${calc}/statut`, form({ statut: 'reservee', retour: 'https://ailleurs.fr/messages/1' }));

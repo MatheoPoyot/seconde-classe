@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bell, ChevronDown, ChevronRight, Download, Eye, EyeOff, Gift, Heart, KeyRound, LogOut, Mail, MonitorSmartphone, School, ShieldCheck, Star, Trash2, UserRound, X } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
@@ -126,6 +126,16 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
   v: { prenom: string; ville: string }; erreurs: Erreurs; alertes: { nb: number; nouveautes: number }; avis: Avis[]; info?: InfoT; etablissements: EtablissementCourt[];
   recherche?: string; trouves?: Suggestion[] | null; moi: Moi; email: string; courriels: { messages: boolean; alertes: boolean };
 }) {
+  // le sommaire (#securite, #courriels…) déplie la rubrique repliée qu'il vise : sinon on arrive sur une rubrique fermée
+  useEffect(() => {
+    const deplier = () => {
+      const cible = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      if (cible instanceof HTMLDetailsElement && !cible.open) { cible.open = true; cible.scrollIntoView(); }
+    };
+    deplier();
+    addEventListener('hashchange', deplier);
+    return () => removeEventListener('hashchange', deplier);
+  }, []);
   const raccourcis = [
     { href: '/donner/mes', texte: 'Mes annonces', Icone: Gift, detail: '' },
     { href: '/annonces?favoris=1', texte: 'Mes favoris', Icone: Heart, detail: moi.nb_favoris ? String(moi.nb_favoris) : '' },
@@ -162,7 +172,7 @@ export function Compte({ v, erreurs, alertes, avis, info, etablissements, recher
             <ul className="flex flex-col gap-1 border-t pt-3">
               {rubriques.map(([id, nom]) => (
                 <li key={id}>
-                  <a href={`#${id}`} className="flex h-11 items-center rounded-lg px-3 font-bold text-muted-foreground hover:bg-accent hover:text-foreground">{nom}</a>
+                  <a href={`#${id}`} onClick={() => { const d = document.getElementById(id); if (d instanceof HTMLDetailsElement) d.open = true; }} className="flex h-11 items-center rounded-lg px-3 font-bold text-muted-foreground hover:bg-accent hover:text-foreground">{nom}</a>
                 </li>
               ))}
             </ul>
