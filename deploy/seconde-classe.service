@@ -12,9 +12,9 @@ Wants=postgresql.service
 Type=simple
 User=seconde
 Group=seconde
-WorkingDirectory=/srv/seconde-classe
+WorkingDirectory=/var/www/seconde-classe
 Environment=NODE_ENV=production
-Environment=PORT=3000
+Environment=PORT=3060
 Environment=DATABASE_URL=postgresql://seconde@/seconde_classe?host=/var/run/postgresql
 # L'adresse montrée dans les pages légales et sous chaque décision de modération (pour la contester).
 Environment=CONTACT_EMAIL=contact@exemple.fr

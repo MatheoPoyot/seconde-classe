@@ -10,7 +10,7 @@ After=network.target postgresql.service postfix.service
 Type=oneshot
 User=seconde
 Group=seconde
-WorkingDirectory=/srv/seconde-classe
+WorkingDirectory=/var/www/seconde-classe
 Environment=NODE_ENV=production
 Environment=DATABASE_URL=postgresql://seconde@/seconde_classe?host=/var/run/postgresql
 # ignoreTLS : sur la machine elle-même, pas de chiffrement ; sinon l'envoi échoue sur le certificat auto-signé du Postfix de Debian.

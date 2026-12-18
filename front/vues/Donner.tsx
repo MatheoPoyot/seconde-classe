@@ -331,7 +331,7 @@ export function MesAnnonces({ annonces, supprimer, info, contact }: { annonces: 
               <li key={a.id} className="flex flex-col gap-2 rounded-2xl border bg-card p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4 sm:p-4">
                 <div className="flex min-w-0 flex-1 items-center gap-4">
                   <div className="size-16 shrink-0 overflow-hidden rounded-xl border bg-muted">
-                    {a.photo_v ? <img src={urlPhoto(a, 'mini')} alt="" width={64} height={64} className="size-full object-cover" />
+                    {a.photo_v ? <img src={urlPhoto(a, 'mini')} alt="" loading="lazy" width={64} height={64} className="size-full object-cover" />
                       : <div className="papier-regle grid size-full place-items-center text-muted-foreground"><IconeCategorie id={a.categorie} className="size-7" strokeWidth={1.5} /></div>}
                   </div>
                   <div className="flex min-w-0 flex-col gap-1">

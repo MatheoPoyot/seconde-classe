@@ -259,6 +259,13 @@ if (!url) {
 
     // la liste des messages montre le dernier message ; la vendeuse réserve depuis la conversation et y reste
     assert.match((await noe('/messages')).page, /Vous : Je passe jeudi|Oui, jeudi à 16 h \?/);
+    // /messages seul n'ouvre ni ne lit aucune conversation : seule l'ouverture la marque lue
+    await noe(`/messages/${conv}`, form({ texte: 'Encore une question.' }));
+    r = await ines('/messages');
+    assert.match(r.page, /Choisissez une conversation/);
+    assert.match(r.page, /Non lu/, 'toujours non lue : rien n’a été ouvert');
+    await ines(`/messages/${conv}`);
+    assert.doesNotMatch((await ines('/messages')).page, /Non lu/);
     r = await ines(`/annonces/${calc}/statut`, form({ statut: 'reservee', retour: `/messages/${conv}` }));
     assert.equal(r.lieu, `/messages/${conv}`);
     r = await ines(`/annonces/${calc}/statut`, form({ statut: 'reservee', retour: 'https://ailleurs.fr/messages/1' }));

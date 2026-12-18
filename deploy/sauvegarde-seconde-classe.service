@@ -7,6 +7,6 @@ After=postgresql.service
 Type=oneshot
 User=postgres
 EnvironmentFile=-/etc/seconde-classe/restic.env
-ExecStart=/bin/sh /srv/seconde-classe/deploy/sauvegarde.sh
+ExecStart=/bin/sh /var/www/seconde-classe/deploy/sauvegarde.sh
 NoNewPrivileges=yes
 PrivateTmp=yes

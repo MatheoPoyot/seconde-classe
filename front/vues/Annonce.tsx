@@ -57,7 +57,7 @@ export function Annonce({ a, similaires, info, moi, semblables }: { a: Detail; s
       <a href={categorie ? `/annonces?cat=${categorie.id}` : '/annonces'}
         onClick={(e) => { if (history.state?.interne) { e.preventDefault(); history.back(); } }}
         className="-my-2 inline-flex min-h-11 w-fit items-center gap-2 font-bold text-bleu sm:hidden">
-        <ArrowLeft className="size-5" aria-hidden="true" />Retour aux annonces
+        <ArrowLeft className="size-5" aria-hidden="true" />Retour
       </a>
       <Breadcrumb className="max-sm:hidden">
         <BreadcrumbList className="text-base">

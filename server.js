@@ -1041,12 +1041,12 @@ app.get(['/messages', '/messages/:id'], connecte, async (req, res) => {
       -- le dernier message, pour l'aperçu dans la liste
       LEFT JOIN LATERAL (SELECT m.texte, m.auteur_id FROM messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) d ON true
     WHERE $1 IN (c.acheteur_id, c.vendeur_id) ORDER BY non_lu DESC, c.maj_le DESC`, [moi]);
-  const conv = req.params.id ? conversations.find((c) => c.id === Number(req.params.id)) : conversations[0];
+  // /messages montre la liste seule (« Choisissez une conversation » sur grand écran) : rien n'est lu tant qu'on n'ouvre rien
+  const conv = req.params.id ? conversations.find((c) => c.id === Number(req.params.id)) : null;
   if (req.params.id && !conv) return pasTrouve(req, res);
   let msgs = [], monAvis, peutNoter = false;
   if (conv) {
-    // seulement une conversation ouverte : sur téléphone, /messages n'affiche que la liste
-    if (conv.non_lu && req.params.id) {
+    if (conv.non_lu) {
       await db.query(`UPDATE conversations SET non_lu_acheteur = non_lu_acheteur AND acheteur_id <> $2,
         non_lu_vendeur = non_lu_vendeur AND vendeur_id <> $2 WHERE id = $1`, [conv.id, moi]);
       conv.non_lu = false;
@@ -1130,9 +1130,12 @@ app.post('/messages/:id/avis', connecte, async (req, res) => {
         AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.auteur_id <> $2)
       ON CONFLICT (conversation_id, auteur_id) DO UPDATE SET note = excluded.note, texte = excluded.texte, cree_le = now()
       RETURNING id`, [req.params.id, req.moi.id, note, champ(req, 'texte', 500)]);
-    if (avis) await tracer(req, 'avis', `avis:${avis.id}`);
+    if (avis) {
+      await tracer(req, 'avis', `avis:${avis.id}`);
+      return res.redirect(303, `/messages/${req.params.id}?info=avis`);
+    }
   }
-  res.redirect(303, `/messages/${req.params.id}?info=avis`);
+  res.redirect(303, `/messages/${req.params.id}`);
 });
 
 // ——— Compte ———
@@ -1391,7 +1394,8 @@ app.post('/compte/connexion', async (req, res) => {
 app.post('/compte/deconnexion', async (req, res) => {
   const jeton = jetonDe(req);
   if (jeton) await db.query('DELETE FROM sessions WHERE jeton = $1', [sha(jeton)]);
-  res.clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/');
+  // le brouillon de Donner (sessionStorage) ne reste pas pour la personne qui se connectera ensuite sur ce téléphone
+  res.set('Clear-Site-Data', '"storage"').clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/');
 });
 
 app.post('/compte/profil', connecte, async (req, res) => {
@@ -1567,7 +1571,7 @@ app.post('/courriels/:cle', async (req, res) => {
 
 app.post('/compte/deconnexion-partout', connecte, async (req, res) => {
   await db.query('DELETE FROM sessions WHERE utilisateur_id = $1', [req.moi.id]);
-  res.clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/compte?info=deconnecte-partout');
+  res.set('Clear-Site-Data', '"storage"').clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/compte?info=deconnecte-partout');
 });
 
 // Action définitive : on redemande le mot de passe, au cas où la session serait restée ouverte.
@@ -1581,7 +1585,7 @@ app.post('/compte/supprimer', connecte, async (req, res) => {
     return pageCompte(req, res, valeurs, { mdpSuppression: 'Mot de passe incorrect.' }, 400);
   }
   await anonymiser(req.moi.id);
-  res.clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/?info=compte-supprime');
+  res.set('Clear-Site-Data', '"storage"').clearCookie(NOM_COOKIE, optionsCookie(req)).redirect(303, '/?info=compte-supprime');
 });
 
 // Exécute `travail(client)` dans une transaction : tout ou rien.

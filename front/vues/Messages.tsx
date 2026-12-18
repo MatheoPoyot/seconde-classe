@@ -24,7 +24,7 @@ type Message = { de_moi: boolean; texte: string; cree_le: string };
 function Vignette({ c, className }: { c: Conversation; className?: string }) {
   return (
     <span aria-hidden="true" className={cn('grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-primary text-lg font-bold text-primary-foreground', className)}>
-      {c.photo_v && c.annonce_id ? <img src={urlPhoto({ id: c.annonce_id, photo_v: c.photo_v }, 'mini')} alt="" className="size-full object-cover" /> : c.avec.slice(0, 1).toUpperCase()}
+      {c.photo_v && c.annonce_id ? <img src={urlPhoto({ id: c.annonce_id, photo_v: c.photo_v }, 'mini')} alt="" loading="lazy" width={48} height={48} className="size-full object-cover" /> : c.avec.slice(0, 1).toUpperCase()}
     </span>
   );
 }
@@ -34,7 +34,7 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
   peutNoter: boolean; monAvis: { note: number; texte: string } | null; ouverte: boolean; motifs: [string, string][];
 }) {
   const quand = useQuand();
-  if (!conv) {
+  if (!conversations.length) {
     return (
       <Page>
         <TitrePage>Messages</TitrePage>
@@ -58,7 +58,7 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
       <div className="grid gap-4 md:grid-cols-[18rem_minmax(0,1fr)] md:gap-6">
         <nav aria-label="Conversations" className={cn('flex-col gap-1', ouverte ? 'hidden md:flex' : 'flex')}>
           {conversations.map((c) => (
-            <a key={c.id} href={`/messages/${c.id}`} aria-current={conv.id === c.id ? 'true' : undefined}
+            <a key={c.id} href={`/messages/${c.id}`} aria-current={conv?.id === c.id ? 'true' : undefined}
               className="flex items-center gap-3 rounded-xl border border-transparent p-3 transition-colors hover:bg-accent md:aria-[current=true]:border-border md:aria-[current=true]:bg-card">
               <Vignette c={c} />
               <span className="flex min-w-0 flex-1 flex-col">
@@ -80,6 +80,7 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
           ))}
         </nav>
 
+        {conv ? (
         <section aria-label="Conversation" {...(ouverte && { 'data-conversation': '' })}
           className={cn('min-w-0 flex-col rounded-2xl border bg-card md:overflow-hidden', ouverte ? 'flex max-md:-mx-4 max-md:-mt-6 max-md:min-h-[calc(100dvh-3.5rem)] max-md:rounded-none max-md:border-0' : 'hidden md:flex')}>
           {/* sans JavaScript, le menu déplié dépasse l'écran : l'en-tête défile alors avec la page, pour atteindre le bas du menu */}
@@ -143,11 +144,11 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
           </header>
 
           {conv.je_vends && conv.annonce_id != null && conv.statut !== 'terminee' && !conv.fermee && !conv.je_bloque && (
-            // le vendeur décide dans l'échange : réserver pour cette personne, puis clore l'annonce
+            // le vendeur décide dans l'échange : réserver l'annonce (pour tous, pas pour cette seule personne), puis la clore
             <form method="post" action={`/annonces/${conv.annonce_id}/statut`} className="flex flex-wrap gap-2 border-b bg-muted/40 px-3 py-2 sm:px-5">
               <input type="hidden" name="retour" value={`/messages/${conv.id}`} />
               {conv.statut === 'active' ? (
-                <Button type="submit" name="statut" value="reservee" variant="outline" size="sm"><BookmarkCheck aria-hidden="true" />{`Réserver pour ${conv.avec}`}</Button>
+                <Button type="submit" name="statut" value="reservee" variant="outline" size="sm"><BookmarkCheck aria-hidden="true" />Marquer comme réservé</Button>
               ) : (
                 <Button type="submit" name="statut" value="active" variant="ghost" size="sm">Annuler la réservation</Button>
               )}
@@ -205,6 +206,14 @@ export function Messages({ conversations, conv, msgs, info, erreurMessage, peutN
             </form>
           )}
         </section>
+        ) : (
+          // grand écran, aucune conversation ouverte (sur téléphone, la liste prend toute la largeur)
+          <div className="hidden min-h-80 flex-col items-center justify-center gap-2 self-start rounded-2xl border border-dashed p-8 text-center text-muted-foreground md:sticky md:top-24 md:flex">
+            <MessageCircle className="size-8" aria-hidden="true" />
+            <p className="font-bold text-foreground">Choisissez une conversation</p>
+            <p>Elle s’ouvrira ici.</p>
+          </div>
+        )}
       </div>
     </Page>
   );
