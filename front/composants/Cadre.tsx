@@ -21,6 +21,12 @@ function Pastille({ n, className }: { n: number; className?: string }) {
   );
 }
 
+const colonnesPied: { titre: string; liens: [string, string][]; telephone?: boolean }[] = [
+  { titre: 'Les annonces', liens: [['/annonces', 'Toutes les annonces'], ['/donner', 'Donner ou vendre'], ['/alertes', 'Mes alertes']] },
+  { titre: 'Mon espace', liens: [['/compte', 'Mon compte'], ['/messages', 'Messages'], ['/donner/mes', 'Mes annonces']] },
+  { titre: 'Informations', liens: [['/conditions', 'Conditions d’utilisation'], ['/confidentialite', 'Confidentialité'], ['/mentions-legales', 'Mentions légales']], telephone: true },
+];
+
 // En-tête (ordinateur), barre d'onglets en bas (téléphone), pied de page.
 export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Courant; children: ReactNode }) {
   const nonLus = moi?.non_lus ?? 0;
@@ -86,21 +92,28 @@ export function Cadre({ moi, courant, children }: { moi: Moi | null; courant: Co
 
       <main id="contenu" tabIndex={-1} className="flex-1 pb-24 outline-none md:pb-12 print:pb-0">{children}</main>
 
-      <footer id="pied" className="mb-20 border-t bg-card md:mb-0 print:hidden">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-4 py-6 sm:px-6 md:flex-row md:items-center md:justify-between md:py-8">
-          <div>
-            <p className="font-manuscrit text-lg text-primary">Seconde Classe</p>
-            <p className="text-muted-foreground">Vos fournitures méritent une seconde rentrée.</p>
+      {/* Le bandeau vert ferme la page. Sur téléphone, les onglets font déjà la navigation : le pied ne garde que le nom
+          et les pages légales, et son vert continue sous la barre d'onglets (marge intérieure plutôt qu'extérieure). */}
+      <footer id="pied" className="bg-primary pb-20 text-primary-foreground md:pb-0 print:hidden [&_a]:rounded-sm [&_a:focus-visible]:outline-surligneur">
+        <div className="mx-auto grid w-full max-w-6xl gap-8 px-4 pt-10 pb-8 sm:px-6 md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] md:pt-14">
+          <div className="flex flex-col gap-2">
+            <a href="/" className="w-fit font-manuscrit text-3xl leading-tight text-background">Seconde Classe</a>
+            <p className="max-w-[34ch] text-balance text-background/80">Vos fournitures méritent une seconde rentrée.</p>
           </div>
-          <nav aria-label="Pied de page" className="flex flex-wrap gap-x-4 text-muted-foreground">
-            {/* sur téléphone, les onglets font déjà la navigation : le pied ne garde que les pages légales */}
-            <a href="/annonces" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline max-md:hidden">Toutes les annonces</a>
-            <a href="/donner" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline max-md:hidden">Donner</a>
-            <a href="/compte" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline max-md:hidden">Mon compte</a>
-            <a href="/conditions" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Conditions d’utilisation</a>
-            <a href="/confidentialite" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Confidentialité</a>
-            <a href="/mentions-legales" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline">Mentions légales</a>
-          </nav>
+          {colonnesPied.map(({ titre, liens, telephone }) => (
+            <nav key={titre} aria-label={titre} className={cn('flex flex-col gap-1', !telephone && 'max-md:hidden')}>
+              <h2 className="mb-1 text-sm font-bold text-surligneur">{titre}</h2>
+              {liens.map(([href, texte]) => (
+                <a key={href} href={href} className="inline-flex min-h-10 w-fit items-center text-background/85 underline-offset-4 transition-colors hover:text-background hover:underline hover:decoration-surligneur hover:decoration-2">{texte}</a>
+              ))}
+            </nav>
+          ))}
+        </div>
+        <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
+          <p className="flex flex-col gap-1 border-t border-background/20 py-5 text-sm text-background/75 sm:flex-row sm:justify-between">
+            <span>Gratuit, sans commission, entre familles.</span>
+            <span>© {new Date().getFullYear()} Seconde Classe</span>
+          </p>
         </div>
       </footer>
 
