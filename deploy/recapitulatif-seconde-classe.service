@@ -15,8 +15,8 @@ Environment=NODE_ENV=production
 Environment=DATABASE_URL=postgresql://seconde@/seconde_classe?host=/var/run/postgresql
 # ignoreTLS : sur la machine elle-même, pas de chiffrement ; sinon l'envoi échoue sur le certificat auto-signé du Postfix de Debian.
 Environment=SMTP_URL=smtp://127.0.0.1:25?ignoreTLS=true
-Environment=SITE_URL=https://ton-domaine.fr
-Environment="EXPEDITEUR=Seconde Classe <ne-pas-repondre@ton-domaine.fr>"
+Environment=SITE_URL=https://seconde-classe.matheopoyot.fr
+Environment="EXPEDITEUR=Seconde Classe <ne-pas-repondre@matheopoyot.fr>"
 ExecStart=/usr/bin/node taches.js recapitulatif
 
 NoNewPrivileges=yes
