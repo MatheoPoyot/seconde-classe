@@ -91,7 +91,7 @@ if (!url) {
 
   test('migrations : rejouées sans effet', async () => {
     await migrer(db);
-    assert.equal(await compter('migrations.jouees'), 6);
+    assert.equal(await compter('migrations.jouees'), 7);
   });
 
   test('une adresse IPv6 compte pour tout son /64', () => {
@@ -175,6 +175,8 @@ if (!url) {
     };
     await trouve('/annonces?q=CALCULATRICE', ['Calculatrice collège', '12\\s€'], ['Manuel de maths']);
     await trouve('/annonces?q=college+couvercle', ['Calculatrice collège'], ['Manuel de maths']);
+    // le nom de la catégorie (« Manuels et livres ») n'est pas du texte de l'annonce
+    await trouve('/annonces?q=livres', [], ['Manuel de maths']);
     await trouve('/annonces?type=don', ['Manuel de maths', 'À donner'], ['Calculatrice collège']);
     await trouve('/annonces?niveau=Coll%C3%A8ge', ['Manuel de maths', 'Calculatrice collège'], []);
     await trouve('/annonces?prix_max=5', ['Manuel de maths'], ['Calculatrice collège']);

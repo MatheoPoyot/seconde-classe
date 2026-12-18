@@ -981,10 +981,10 @@ app.post('/donner', connecte, async (req, res) => {
   if (Object.keys(e).length) return pageDonner(req, res, f, e, 400, Boolean(photo && !photo.erreur), etablissements);
 
   const ville = lieu?.nom ?? f.ville; // service des communes injoignable : on garde la ville telle quelle, sans distance
-  const categorie = CATEGORIES.find((c) => c.id === f.categorie).nom;
+  // le texte cherché est celui de l'annonce, sans le nom de sa catégorie : « trousse » ne trouve pas un cartable de « Cartables et trousses »
   const valeurs = [
     req.moi.id, f.titre, f.mode, f.mode === 'vente' ? prix : null, f.categorie, f.niveau, f.etat, f.description,
-    ville, lieu?.lat ?? null, lieu?.lon ?? null, f.remise, norm([f.titre, f.description, ville, f.niveau, categorie].join(' ')),
+    ville, lieu?.lat ?? null, lieu?.lon ?? null, f.remise, norm([f.titre, f.description, ville, f.niveau].join(' ')),
     photo?.grande ?? null, photo?.mini ?? null, photo?.type ?? null, f.uai || null,
   ];
   if (f.id) {
